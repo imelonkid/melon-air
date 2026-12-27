@@ -1,0 +1,231 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="Melon Air System Architecture">
+  <title>Melon Air — ZTE F50 OpenWrt System Architecture</title>
+  <defs>
+    <filter id="glow-green" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.6" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <filter id="glow-blue" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.6" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <filter id="glow-amber" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.6" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <style>
+    .bg { fill: #0d1117; }
+    .layer-box { fill: #131922; stroke: #253040; stroke-width: 1.2; }
+    .node { fill: #18202c; stroke: #2c384a; stroke-width: 1.2; }
+    .node-brand { fill: #122420; stroke: #10b981; stroke-width: 1.3; }
+    .node-blue { fill: #132033; stroke: #58a6ff; stroke-width: 1.3; }
+    .node-amber { fill: #241e13; stroke: #f59e0b; stroke-width: 1.3; }
+    .title { font: 700 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f0f6fc; }
+    .sub { font: 500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #8b949e; }
+    .layer-lbl { font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #7d8590; letter-spacing: 0.08em; }
+    .node-title { font: 600 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #e6edf3; }
+    .node-sub { font: 400 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #8b949e; }
+    .pill-green { fill: #10b981; }
+    .pill-blue { fill: #58a6ff; }
+    .pill-amber { fill: #f59e0b; }
+    .rail { fill: none; stroke: #2a3647; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .pulse-green {
+      fill: none; stroke: #34d399; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: 22 140; stroke-dashoffset: 162;
+      animation: flow 2.8s linear infinite;
+    }
+    .pulse-blue {
+      fill: none; stroke: #58a6ff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: 22 140; stroke-dashoffset: 162;
+      animation: flow 3.1s linear infinite;
+    }
+    .pulse-amber {
+      fill: none; stroke: #fbbf24; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: 20 130; stroke-dashoffset: 150;
+      animation: flow 2.6s linear infinite;
+    }
+    .d1 { animation-delay: 0s; }
+    .d2 { animation-delay: 0.45s; }
+    .d3 { animation-delay: 0.9s; }
+    .d4 { animation-delay: 1.35s; }
+    .d5 { animation-delay: 1.8s; }
+    .dot-pulse { animation: breathe 2.2s ease-in-out infinite; }
+    @keyframes flow {
+      from { stroke-dashoffset: 162; }
+      to   { stroke-dashoffset: 0; }
+    }
+    @keyframes breathe {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pulse-green, .pulse-blue, .pulse-amber, .dot-pulse { animation: none; stroke-dasharray: none; }
+    }
+  </style>
+
+  <!-- Canvas -->
+  <rect class="bg" x="0" y="0" width="960" height="520" rx="16" />
+
+  <!-- Header -->
+  <g transform="translate(28, 28)">
+    <path d="M2 18C6 6 10 3 14 11C18 19 22 16 26 4" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M5 21C8.5 11.5 11.5 9.5 14 14.5C16.5 19.5 19.5 17.5 23 8.5" fill="none" stroke="#10b981" stroke-opacity="0.55" stroke-width="1.9" stroke-linecap="round"/>
+    <text class="title" x="38" y="13">MELON AIR — System Architecture</text>
+    <text class="sub" x="38" y="29">ZTE F50 (MU300HW1.0 · UMS9620) · OpenWrt 25.12 + Linux 6.18 LTS · Non-Invasive Coexistence with Stock LuCI</text>
+    <!-- Legend -->
+    <g transform="translate(650, 8)">
+      <circle class="pill-green dot-pulse" cx="0" cy="4" r="3.5"/>
+      <text class="sub" x="10" y="8">Core UI / RPC</text>
+      <circle class="pill-blue dot-pulse" cx="98" cy="4" r="3.5"/>
+      <text class="sub" x="108" y="8">Clash / AI</text>
+      <circle class="pill-amber dot-pulse" cx="178" cy="4" r="3.5"/>
+      <text class="sub" x="188" y="8">Captive Portal</text>
+    </g>
+  </g>
+
+  <!-- ==================== LAYER 1: CLIENTS ==================== -->
+  <rect class="layer-box" x="24" y="72" width="912" height="74" rx="12"/>
+  <text class="layer-lbl" x="40" y="90">CLIENTS &amp; ENDPOINTS</text>
+
+  <rect class="node-brand" x="40" y="98" width="265" height="38" rx="8"/>
+  <text class="node-title" x="54" y="116">Desktop Admin SPA</text>
+  <text class="node-sub" x="54" y="130">Zero-Build ES Modules · Light / Matte Dark</text>
+
+  <rect class="node-brand" x="348" y="98" width="265" height="38" rx="8"/>
+  <text class="node-title" x="362" y="116">Mobile 9-Screen UI</text>
+  <text class="node-sub" x="362" y="130">iOS-Native Feel · Approvals &amp; Device Control</text>
+
+  <rect class="node-amber" x="656" y="98" width="264" height="38" rx="8"/>
+  <text class="node-title" x="670" y="116">Wi-Fi Guest Device</text>
+  <text class="node-sub" x="670" y="130">Auto 302 Popup → portal.html Request</text>
+
+  <!-- ==================== LAYER 2: GATEWAY (uhttpd) ==================== -->
+  <rect class="layer-box" x="24" y="176" width="912" height="78" rx="12"/>
+  <text class="layer-lbl" x="40" y="194">HTTP / UBUS GATEWAY (OpenWrt uhttpd :80)</text>
+
+  <rect class="node" x="40" y="202" width="210" height="40" rx="8"/>
+  <text class="node-title" x="54" y="220">/melon-air/ Static Assets</text>
+  <text class="node-sub" x="54" y="234">index.html · portal.html · js/</text>
+
+  <rect class="node-brand" x="270" y="202" width="230" height="40" rx="8"/>
+  <text class="node-title" x="284" y="220">/ubus JSON-RPC Session</text>
+  <text class="node-sub" x="284" y="234">ACL: melon-air.json · Auth Guard</text>
+
+  <rect class="node-amber" x="520" y="202" width="215" height="40" rx="8"/>
+  <text class="node-title" x="534" y="220">/cgi-bin/melon-air-captive</text>
+  <text class="node-sub" x="534" y="234">302 Probe Redirect &amp; Peer MAC</text>
+
+  <rect class="node" x="755" y="202" width="165" height="40" rx="8"/>
+  <text class="node-title" x="769" y="220">/cgi-bin/luci</text>
+  <text class="node-sub" x="769" y="234">Stock LuCI (Untouched)</text>
+
+  <!-- ==================== LAYER 3: BACKEND SERVICES ==================== -->
+  <rect class="layer-box" x="24" y="284" width="912" height="84" rx="12"/>
+  <text class="layer-lbl" x="40" y="302">MELON AIR BACKEND (rpcd &amp; ucode)</text>
+
+  <rect class="node-brand" x="40" y="310" width="206" height="46" rx="8"/>
+  <text class="node-title" x="54" y="328">rpcd/melonair</text>
+  <text class="node-sub" x="54" y="344">Clients · QoS · Portal · SpeedTest</text>
+
+  <rect class="node-blue" x="264" y="310" width="206" height="46" rx="8"/>
+  <text class="node-title" x="278" y="328">melon-air-sub (ucode)</text>
+  <text class="node-sub" x="278" y="344">ClashMo Fetch · YAML Sanitizer</text>
+
+  <rect class="node-blue" x="488" y="310" width="210" height="46" rx="8"/>
+  <text class="node-title" x="502" y="328">melon-air-agent (ucode)</text>
+  <text class="node-sub" x="502" y="344">12 Read Skills · Confirm Cards</text>
+
+  <rect class="node" x="716" y="310" width="204" height="46" rx="8"/>
+  <text class="node-title" x="730" y="328">melon-air-sim</text>
+  <text class="node-sub" x="730" y="344">Cold SIM Swap · Per-Card Quota</text>
+
+  <!-- ==================== LAYER 4: KERNEL & HARDWARE ==================== -->
+  <rect class="layer-box" x="24" y="398" width="912" height="96" rx="12"/>
+  <text class="layer-lbl" x="40" y="416">LINUX 6.18 KERNEL, ENGINES &amp; DUAL-BOOT HARDWARE</text>
+
+  <rect class="node-amber" x="40" y="426" width="206" height="52" rx="8"/>
+  <text class="node-title" x="54" y="446">nftables &amp; ip rule</text>
+  <text class="node-sub" x="54" y="462">melon_portal (timeout set)</text>
+  <text class="node-sub" x="54" y="473">clash-allow opt-in allowlist</text>
+
+  <rect class="node-blue" x="264" y="426" width="206" height="52" rx="8"/>
+  <text class="node-title" x="278" y="446">Mihomo (Clash Meta)</text>
+  <text class="node-sub" x="278" y="462">TUN Proxy · 127.0.0.1:9090</text>
+  <text class="node-sub" x="278" y="473">Native /group/*/delay Test</text>
+
+  <rect class="node-brand" x="488" y="426" width="210" height="52" rx="8"/>
+  <text class="node-title" x="502" y="446">mu300dash + Cloud AI</text>
+  <text class="node-sub" x="502" y="462">5G NR/LTE RF · Band Lock · SMS</text>
+  <text class="node-sub" x="502" y="473">Opt-in OpenAI-Compatible API</text>
+
+  <rect class="node" x="716" y="426" width="204" height="52" rx="8"/>
+  <text class="node-title" x="730" y="446">ZTE F50 Dual-Boot eMMC</text>
+  <text class="node-sub" x="730" y="462">Slot A: Stock Android B09</text>
+  <text class="node-sub" x="730" y="473">Slot B: OpenWrt 25.12.6</text>
+
+  <!-- ==================== SIGNAL RAILS + ANIMATED PULSES ==================== -->
+  <!-- Layer 1 -> Layer 2 -->
+  <!-- Desktop -> /melon-air/ & /ubus -->
+  <path class="rail" d="M 145 136 L 145 202"/>
+  <path class="pulse-green d1" filter="url(#glow-green)" d="M 145 136 L 145 202"/>
+
+  <path class="rail" d="M 225 136 L 225 160 L 345 160 L 345 202"/>
+  <path class="pulse-green d2" filter="url(#glow-green)" d="M 225 136 L 225 160 L 345 160 L 345 202"/>
+
+  <!-- Mobile -> /ubus -->
+  <path class="rail" d="M 480 136 L 480 160 L 425 160 L 425 202"/>
+  <path class="pulse-green d3" filter="url(#glow-green)" d="M 480 136 L 480 160 L 425 160 L 425 202"/>
+
+  <!-- Guest -> captive CGI -->
+  <path class="rail" d="M 788 136 L 788 160 L 628 160 L 628 202"/>
+  <path class="pulse-amber d1" filter="url(#glow-amber)" d="M 788 136 L 788 160 L 628 160 L 628 202"/>
+
+  <!-- Layer 2 -> Layer 3 -->
+  <!-- /ubus -> rpcd/melonair -->
+  <path class="rail" d="M 330 242 L 330 268 L 143 268 L 143 310"/>
+  <path class="pulse-green d2" filter="url(#glow-green)" d="M 330 242 L 330 268 L 143 268 L 143 310"/>
+
+  <!-- /ubus -> melon-air-sub -->
+  <path class="rail" d="M 367 242 L 367 310"/>
+  <path class="pulse-blue d3" filter="url(#glow-blue)" d="M 367 242 L 367 310"/>
+
+  <!-- /ubus -> melon-air-agent -->
+  <path class="rail" d="M 420 242 L 420 268 L 593 268 L 593 310"/>
+  <path class="pulse-blue d4" filter="url(#glow-blue)" d="M 420 242 L 420 268 L 593 268 L 593 310"/>
+
+  <!-- /ubus -> melon-air-sim -->
+  <path class="rail" d="M 455 242 L 455 262 L 818 262 L 818 310"/>
+  <path class="pulse-green d5" filter="url(#glow-green)" d="M 455 242 L 455 262 L 818 262 L 818 310"/>
+
+  <!-- captive CGI -> rpcd/melonair -->
+  <path class="rail" d="M 628 242 L 628 274 L 188 274 L 188 310"/>
+  <path class="pulse-amber d2" filter="url(#glow-amber)" d="M 628 242 L 628 274 L 188 274 L 188 310"/>
+
+  <!-- Layer 3 -> Layer 4 -->
+  <!-- rpcd/melonair -> nftables -->
+  <path class="rail" d="M 143 356 L 143 426"/>
+  <path class="pulse-amber d3" filter="url(#glow-amber)" d="M 143 356 L 143 426"/>
+
+  <!-- melon-air-sub -> Mihomo -->
+  <path class="rail" d="M 367 356 L 367 426"/>
+  <path class="pulse-blue d4" filter="url(#glow-blue)" d="M 367 356 L 367 426"/>
+
+  <!-- melon-air-agent -> mu300dash + Cloud AI -->
+  <path class="rail" d="M 593 356 L 593 426"/>
+  <path class="pulse-blue d5" filter="url(#glow-blue)" d="M 593 356 L 593 426"/>
+
+  <!-- melon-air-sim -> Dual-Boot / mu300dash -->
+  <path class="rail" d="M 818 356 L 818 426"/>
+  <path class="pulse-green d4" filter="url(#glow-green)" d="M 818 356 L 818 426"/>
+</svg>
