@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 132">
+  <defs>
+    <filter id="blur" x="-40%" y="-60%" width="180%" height="220%"><feGaussianBlur stdDeviation="3.2"/></filter>
+    <rect id="case" x="12" y="8" width="136" height="108" rx="29"/>
+    <clipPath id="lid"><use href="#case"/></clipPath>
+  </defs>
+  <ellipse cx="80" cy="118" rx="62" ry="5" fill="#17191b" opacity=".22" filter="url(#blur)"/>
+  <use href="#case" y="3" fill="#bebec1"/>
+  <use href="#case" fill="#f3f3f5" stroke="#dadadd"/>
+  <g clip-path="url(#lid)" fill="none" filter="url(#blur)">
+    <use href="#case" y="-5" stroke="#c7c7cb" stroke-width="8"/>
+    <use href="#case" y="4" stroke="#fff" stroke-width="6"/>
+  </g>
+  <rect x="53" y="30" width="54" height="16" rx="8" fill="#121314"/>
+  <circle cx="80" cy="38" r="2.2" fill="#00c968"/>
+  <text x="80" y="99" text-anchor="middle" fill="#636367" font-family="Helvetica,Arial,sans-serif" font-size="13" font-weight="600">ZTE</text>
+</svg>

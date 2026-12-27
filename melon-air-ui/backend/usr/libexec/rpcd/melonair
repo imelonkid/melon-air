@@ -1,0 +1,1696 @@
+#!/bin/sh
+# melonair -- Melon-Air custom OpenWrt rpcd backend object.
+#
+# Installed at: /usr/libexec/rpcd/melonair (chmod 0755)
+# ACL file:     /usr/share/rpcd/acl.d/melon-air.json
+#
+# Called by rpcd as:
+#   melonair list
+#   melonair call <method>   (params JSON on stdin; single JSON object on stdout)
+# Also supports CLI helper:
+#   melonair restore         (re-applies persisted QoS & bypass rules on boot)
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:/opt/mu300/bin"
+
+CONF_DIR=${MELONAIR_CONF_DIR:-/etc/melon-air}
+RUN_DIR=${MELONAIR_RUN_DIR:-/var/run/melon-air}
+QOS_CONF=$CONF_DIR/qos.conf
+BYPASS_CONF=$CONF_DIR/bypass.conf
+CLASH_ALLOW_CONF=$CONF_DIR/clash-allow.conf
+LAN_SUBNET=${MELONAIR_LAN_SUBNET:-192.168.77.0/24}
+AI_CONF=$CONF_DIR/ai.conf
+PORTAL_STATE=$CONF_DIR/portal.state
+PORTAL_CONF=$CONF_DIR/portal.conf
+PORTAL_PENDING_TSV=$CONF_DIR/portal-pending.tsv
+PORTAL_PENDING_JSON=$CONF_DIR/portal-pending.json
+PORTAL_REJECTED=$CONF_DIR/portal-rejected.tsv
+RATES_DB=$RUN_DIR/client-rates.db
+SPEEDTEST_FILE=${MELONAIR_SPEEDTEST_FILE:-/tmp/melon-air-speedtest.json}
+SPEEDTEST_JSONL=$RUN_DIR/speedtest.jsonl
+EVENTS_LOG=${MELONAIR_EVENTS_LOG:-/tmp/melon-air-events.log}
+LAN_IFACE=${MELONAIR_LAN_IFACE:-br-lan}
+ARP_FILE=${MELONAIR_ARP_FILE:-/proc/net/arp}
+LEASES_FILE=${MELONAIR_LEASES_FILE:-/tmp/dhcp.leases}
+[ -f "$LEASES_FILE" ] || LEASES_FILE=/var/dhcp.leases
+
+INPUT_MAX=65536
+INPUT=
+NL='
+'
+
+# ----------------------------------------------------------------- JSON utils
+JSON_ESC='function jesc(s,   o, i, n, c) {
+    o = ""; n = length(s)
+    for (i = 1; i <= n; i++) { c = substr(s, i, 1); o = o ((c in JE) ? JE[c] : c) }
+    return o
+}
+BEGIN {
+    for (i = 1; i < 32; i++) JE[sprintf("%c", i)] = sprintf("\\u%04x", i)
+    JE[sprintf("%c", 127)] = "\\u007f"
+    JE["\\"] = "\\\\"; JE["\""] = "\\\""; JE["\n"] = "\\n"; JE["\t"] = "\\t"; JE["\r"] = "\\r"
+}'
+
+json_str() {
+    printf '%s\n' "$1" | awk "$JSON_ESC"'
+        BEGIN { printf "\"" }
+        { printf "%s%s", (NR > 1 ? "\\n" : ""), jesc($0) }
+        END { printf "\"" }'
+}
+
+json_num() {
+    case ${1#-} in
+        ''|*[!0-9]*|0[0-9]*) echo 0 ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+refuse() {
+    if [ -n "${2:-}" ]; then
+        printf '{"ok":0,"error":%s,"detail":%s}\n' "$(json_str "$1")" "$(json_str "$2")"
+    else
+        printf '{"ok":0,"error":%s}\n' "$(json_str "$1")"
+    fi
+}
+
+# jfilter EXPR: reads JSON from stdin using OpenWrt jsonfilter, or jq fallback
+jfilter() {
+    if command -v jsonfilter >/dev/null 2>&1; then
+        jsonfilter -e "$1" 2>/dev/null
+    elif command -v jq >/dev/null 2>&1; then
+        _q=${1#@}
+        [ -n "$_q" ] || _q='.'
+        jq -rc "${_q} | select(. != null)" 2>/dev/null
+    else
+        return 1
+    fi
+}
+
+json_valid_val() {
+    _o=$(printf '%s' "$1" | jfilter '@') || return 1
+    case $_o in '{'*'}'|'['*']') printf '%s\n' "$_o" ;; *) return 1 ;; esac
+}
+
+inp() {
+    V=$(printf '%s' "$INPUT" | jfilter "$1" | tr '\000' '\001'; printf x)
+    V=${V%x}; V=${V%"$NL"}
+    case $V in null) V= ;; esac
+}
+
+input_too_large() {
+    [ "$(printf '%s' "$INPUT" | wc -c)" -gt "$INPUT_MAX" ]
+}
+
+is_ascii_line() {
+    [ "$(printf '%s' "$1" | LC_ALL=C tr -d ' -~'; echo x)" = x ]
+}
+
+allowed() {
+    is_ascii_line "$1" && printf '%s\n' "$1" | LC_ALL=C grep -Eqx -- "$2"
+}
+
+IP4_ERE='((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+MAC_ERE='([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}'
+
+lower() {
+    printf '%s' "$1" | tr 'A-Z' 'a-z'
+}
+
+ensure_dirs() {
+    (umask 077; mkdir -p "$CONF_DIR" "$RUN_DIR") 2>/dev/null
+    [ -d "$CONF_DIR" ] && [ ! -L "$CONF_DIR" ] && chmod 700 "$CONF_DIR" 2>/dev/null
+    [ -d "$RUN_DIR" ] && [ ! -L "$RUN_DIR" ] && chmod 700 "$RUN_DIR" 2>/dev/null
+}
+
+# Read KEY=VALUE safely without shell sourcing
+conf_get() {
+    _file=$1 _key=$2
+    [ -r "$_file" ] || return 0
+    awk -v k="$_key" '
+        index($0, k "=") == 1 {
+            val = substr($0, length(k) + 2)
+        }
+        END { if (val != "") print val }
+    ' "$_file" 2>/dev/null
+}
+
+# ----------------------------------------------------------------- clients_list
+m_clients_list() {
+    ensure_dirs
+    local now prev_ts=0
+    now=$(date +%s)
+
+    # Snapshot previous station byte counters for delta rate calculation
+    local prev_rates="$RUN_DIR/rates.prev.$$"
+    local next_rates="$RUN_DIR/rates.next.$$"
+    : > "$prev_rates"
+    if [ -r "$RATES_DB" ]; then
+        prev_ts=$(awk 'NR==1 && /^[0-9]+$/ { print $1 }' "$RATES_DB" 2>/dev/null)
+        [ -n "$prev_ts" ] || prev_ts=0
+        awk 'NR>1 { print }' "$RATES_DB" > "$prev_rates" 2>/dev/null
+    fi
+
+    # Collect Wi-Fi stations (mac|iface|signal|rx_bytes|tx_bytes)
+    local wifi_file="$RUN_DIR/wifi.$$"
+    : > "$wifi_file"
+    if command -v iw >/dev/null 2>&1; then
+        for _if in $(iw dev 2>/dev/null | awk '$1=="Interface"{print $2}'); do
+            iw dev "$_if" station dump 2>/dev/null | awk -v iface="$_if" '
+                /^Station / {
+                    if (mac != "") printf "%s|%s|%s|%s|%s\n", tolower(mac), iface, sig, rxb, txb
+                    mac = $2; sig = ""; rxb = 0; txb = 0
+                }
+                /^[ \t]*signal:/ { sig = $2 }
+                /^[ \t]*rx bytes:/ { rxb = $3 }
+                /^[ \t]*tx bytes:/ { txb = $3 }
+                END {
+                    if (mac != "") printf "%s|%s|%s|%s|%s\n", tolower(mac), iface, sig, rxb, txb
+                }
+            ' >> "$wifi_file"
+        done
+    fi
+
+    # Neighbors on a bridge report the bridge name. Only a learned USB
+    # forwarding entry identifies the port. It does not prove reachability.
+    local usb_macs=""
+    if command -v bridge >/dev/null 2>&1; then
+        usb_macs=$(bridge fdb show br "$LAN_IFACE" 2>/dev/null | awk '
+            $2 == "dev" && $3 == "usb0" && $4 == "master" && !/permanent|static/ { printf "%s ", tolower($1) }
+        ')
+    fi
+
+    # Collect ARP/neighbor entries (ip|mac|iface|state)
+    local neigh_file="$RUN_DIR/neigh.$$"
+    : > "$neigh_file"
+    if command -v ip >/dev/null 2>&1; then
+        ip -4 neigh show 2>/dev/null | awk -v lan="$LAN_IFACE" -v macs="$usb_macs" '
+            BEGIN { n = split(macs, a); for (i = 1; i <= n; i++) usb[a[i]] = 1 }
+            $0 !~ /FAILED/ && $0 ~ /lladdr/ {
+                ip = $1; iface = ""; mac = ""; state = $NF
+                for (i = 2; i <= NF; i++) {
+                    if ($i == "dev") iface = $(i+1)
+                    if ($i == "lladdr") mac = tolower($(i+1))
+                }
+                if (iface == lan && (mac in usb)) iface = "usb0"
+                if (ip != "" && mac != "") printf "%s|%s|%s|%s\n", ip, mac, iface, state
+            }
+        ' > "$neigh_file"
+    fi
+
+    # Build merged client list and update rate cache
+    printf '%s\n' "$now" > "$next_rates"
+    local dt=$((now - prev_ts))
+    [ "$dt" -gt 0 ] && [ "$dt" -le 300 ] || dt=0
+
+    awk -v now="$now" -v dt="$dt" \
+        -v f_leases="$LEASES_FILE" \
+        -v f_neigh="$neigh_file" \
+        -v f_wifi="$wifi_file" \
+        -v f_qos="$QOS_CONF" \
+        -v f_bypass="$BYPASS_CONF" \
+        -v f_allow="$CLASH_ALLOW_CONF" \
+        -v f_prev="$prev_rates" \
+        -v f_next="$next_rates" \
+        "$JSON_ESC"'
+    BEGIN {
+        # 1. Previous byte counters: mac rx tx
+        while ((getline line < f_prev) > 0) {
+            n = split(line, a, " ")
+            if (n >= 3) { prev_rx[a[1]] = a[2] + 0; prev_tx[a[1]] = a[3] + 0 }
+        }
+        close(f_prev)
+
+        # 2. Persisted QoS limits: mac ip limit_mbps
+        while ((getline line < f_qos) > 0) {
+            if (line ~ /^#/ || line == "") continue
+            n = split(line, a, " ")
+            if (n >= 3) {
+                if (a[1] != "-") qos_mac[tolower(a[1])] = a[3] + 0
+                if (a[2] != "-") qos_ip[a[2]] = a[3] + 0
+            }
+        }
+        close(f_qos)
+
+        # 3. Persisted Clash allowlist IPs (opt-in: new devices default to direct / bypass=1)
+        while ((getline line < f_allow) > 0) {
+            if (line ~ /^#/ || line == "") continue
+            split(line, a, " ")
+            if (a[1] != "") allow_ip[a[1]] = 1
+        }
+        close(f_allow)
+
+        # 4. DHCP leases: exp mac ip host cid
+        while ((getline line < f_leases) > 0) {
+            n = split(line, a, " ")
+            if (n < 4) continue
+            m = tolower(a[2]); ip = a[3]; h = a[4]
+            if (h == "*") h = ""
+            seen[m] = 1
+            if (ip != "") c_ip[m] = ip
+            if (h != "") c_name[m] = h
+            if (c_iface[m] == "") c_iface[m] = "br-lan"
+        }
+        close(f_leases)
+
+        # 5. Neighbor table: ip|mac|iface|state
+        while ((getline line < f_neigh) > 0) {
+            n = split(line, a, "|")
+            if (n < 4) continue
+            ip = a[1]; m = tolower(a[2]); ifc = a[3]; st = a[4]
+            seen[m] = 1
+            if (ip != "") c_ip[m] = ip
+            if (ifc != "" && c_wifi[m] == "") c_iface[m] = ifc
+            if (st == "STALE") c_stale[m] = 1
+            if (st == "REACHABLE" || st == "DELAY" || st == "PROBE" || st == "PERMANENT") c_online[m] = 1
+        }
+        close(f_neigh)
+
+        # 6. Wi-Fi stations: mac|iface|signal|rx_bytes|tx_bytes
+        while ((getline line < f_wifi) > 0) {
+            n = split(line, a, "|")
+            if (n < 5) continue
+            m = tolower(a[1]); ifc = a[2]; sig = a[3]; rxb = a[4] + 0; txb = a[5] + 0
+            seen[m] = 1
+            c_wifi[m] = 1
+            c_iface[m] = ifc
+            c_online[m] = 1
+            if (sig != "") c_sig[m] = sig
+            c_rxb[m] = rxb; c_txb[m] = txb
+            printf "%s %.0f %.0f\n", m, rxb, txb >> f_next
+            if (dt > 0 && (m in prev_rx)) {
+                drx = rxb - prev_rx[m]; dtx = txb - prev_tx[m]
+                if (drx < 0) drx = 0
+                if (dtx < 0) dtx = 0
+                c_rx_bps[m] = int(drx / dt)
+                c_tx_bps[m] = int(dtx / dt)
+            }
+        }
+        close(f_wifi)
+        close(f_next)
+
+        printf "{\"ok\":1,\"ts\":%s,\"clients\":[", now
+        first = 1
+        for (m in seen) {
+            ip = c_ip[m]
+            # Only include entries with an IP or active Wi-Fi association
+            if (ip == "" && !c_wifi[m]) continue
+            name = c_name[m]
+            if (name == "") name = (ip != "" ? ip : m)
+            ifc = (c_iface[m] != "" ? c_iface[m] : "br-lan")
+            rxbps = (m in c_rx_bps ? c_rx_bps[m] : 0)
+            txbps = (m in c_tx_bps ? c_tx_bps[m] : 0)
+            lim = 0
+            if (m in qos_mac) lim = qos_mac[m]
+            else if (ip != "" && (ip in qos_ip)) lim = qos_ip[ip]
+            byp = (ip != "" && (ip in allow_ip) ? 0 : 1)
+            onl = (c_online[m] ? 1 : 0)
+            sig = (m in c_sig ? c_sig[m] : "null")
+
+            if (!first) printf ","
+            first = 0
+            printf "{\"name\":\"%s\",\"iface\":\"%s\",\"ip\":\"%s\",\"mac\":\"%s\",\"rx_bps\":%d,\"tx_bps\":%d,\"limit_mbps\":%d,\"bypass\":%d,\"signal\":%s,\"online\":%d,\"stale\":%d}",
+                jesc(name), jesc(ifc), jesc(ip), jesc(m), rxbps, txbps, lim, byp, sig, onl, (!onl && c_stale[m] ? 1 : 0)
+        }
+        printf "]}\n"
+    }'
+
+    mv -f "$next_rates" "$RATES_DB" 2>/dev/null
+    rm -f "$prev_rates" "$wifi_file" "$neigh_file" "$next_rates" 2>/dev/null
+}
+
+# ----------------------------------------------------------------- QoS helpers
+# Deterministic class id in 10..990 from IPv4 last two octets
+ip_class_id() {
+    awk -F. '{ printf "%d\n", 10 + (($3 * 256 + $4) % 980) }' <<EOF
+$1
+EOF
+}
+
+apply_qos_tc() {
+    command -v tc >/dev/null 2>&1 || return 1
+    [ -d "/sys/class/net/$LAN_IFACE" ] || return 1
+
+    # Reset and initialize HTB root qdisc on LAN interface
+    tc qdisc del dev "$LAN_IFACE" root 2>/dev/null || true
+    if [ ! -s "$QOS_CONF" ]; then
+        return 0
+    fi
+    tc qdisc add dev "$LAN_IFACE" root handle 1: htb default 999 2>/dev/null || return 1
+    tc class add dev "$LAN_IFACE" parent 1: classid 1:999 htb rate 1000mbit ceil 1000mbit 2>/dev/null || {
+        tc qdisc del dev "$LAN_IFACE" root 2>/dev/null || true
+        return 1
+    }
+
+    local mac ip lim cid
+    while read -r mac ip lim; do
+        case $mac in ''|'#'*) continue ;; esac
+        [ -n "$ip" ] && [ "$ip" != "-" ] || continue
+        [ -n "$lim" ] && [ "$lim" -gt 0 ] 2>/dev/null || continue
+        cid=$(ip_class_id "$ip")
+        tc class replace dev "$LAN_IFACE" parent 1: classid "1:$cid" htb rate "${lim}mbit" ceil "${lim}mbit" 2>/dev/null || {
+            tc qdisc del dev "$LAN_IFACE" root 2>/dev/null || true
+            return 1
+        }
+        tc filter add dev "$LAN_IFACE" protocol ip parent 1:0 prio 1 u32 match ip dst "${ip}/32" flowid "1:$cid" 2>/dev/null || {
+            tc qdisc del dev "$LAN_IFACE" root 2>/dev/null || true
+            return 1
+        }
+    done < "$QOS_CONF"
+    return 0
+}
+
+apply_qos_nft() {
+    command -v nft >/dev/null 2>&1 || return 1
+    nft delete table inet melonair_qos 2>/dev/null || true
+    if [ ! -s "$QOS_CONF" ]; then
+        return 0
+    fi
+    nft add table inet melonair_qos 2>/dev/null || return 1
+    nft add chain inet melonair_qos forward '{ type filter hook forward priority 0; policy accept; }' 2>/dev/null || return 1
+
+    local mac ip lim kbps
+    while read -r mac ip lim; do
+        case $mac in ''|'#'*) continue ;; esac
+        [ -n "$ip" ] && [ "$ip" != "-" ] || continue
+        [ -n "$lim" ] && [ "$lim" -gt 0 ] 2>/dev/null || continue
+        # 1 Mbps = 125 kbytes/second
+        kbps=$((lim * 125))
+        nft add rule inet melonair_qos forward ip daddr "$ip" limit rate over "$kbps" kbytes/second drop 2>/dev/null || return 1
+        nft add rule inet melonair_qos forward ip saddr "$ip" limit rate over "$kbps" kbytes/second drop 2>/dev/null || return 1
+    done < "$QOS_CONF"
+    return 0
+}
+
+apply_qos_all() {
+    if apply_qos_tc; then
+        # Ensure nft fallback table is removed when tc is active
+        command -v nft >/dev/null 2>&1 && nft delete table inet melonair_qos 2>/dev/null || true
+        QOS_BACKEND=tc
+        return 0
+    elif apply_qos_nft; then
+        QOS_BACKEND=nft
+        return 0
+    else
+        QOS_BACKEND=none
+        return 1
+    fi
+}
+
+m_client_limit_set() {
+    ensure_dirs
+    local mac ip lim tmp
+    inp '@.mac'; mac=$(lower "$V")
+    inp '@.ip'; ip=$V
+    inp '@.limit_mbps'; lim=$V
+
+    allowed "$ip" "$IP4_ERE" || { refuse 'Invalid IPv4 address'; return; }
+    if [ -n "$mac" ]; then
+        allowed "$mac" "$MAC_ERE" || { refuse 'Invalid MAC address'; return; }
+    else
+        mac='-'
+    fi
+    allowed "$lim" '(0|[1-9][0-9]{0,3})' && [ "$lim" -le 1000 ] || {
+        refuse 'limit_mbps must be an integer between 0 and 1000'; return
+    }
+
+    tmp="$CONF_DIR/qos.conf.tmp.$$"
+    (umask 077; : > "$tmp")
+    if [ -r "$QOS_CONF" ]; then
+        awk -v ip="$ip" -v mac="$mac" '
+            /^#/ || NF < 3 { next }
+            $2 == ip { next }
+            mac != "-" && tolower($1) == mac { next }
+            { print $1, $2, $3 }
+        ' "$QOS_CONF" > "$tmp"
+    fi
+    if [ "$lim" -gt 0 ]; then
+        printf '%s %s %s\n' "$mac" "$ip" "$lim" >> "$tmp"
+    fi
+    chmod 600 "$tmp" 2>/dev/null
+    mv -f "$tmp" "$QOS_CONF"
+
+    if apply_qos_all; then
+        printf '{"ok":1,"mac":%s,"ip":%s,"limit_mbps":%d,"backend":%s}\n' \
+            "$(json_str "$mac")" "$(json_str "$ip")" "$lim" "$(json_str "$QOS_BACKEND")"
+    else
+        refuse 'QoS rules saved, but neither tc HTB nor nftables is available to enforce them'
+    fi
+}
+
+# ----------------------------------------------------------------- Clash Allowlist (Opt-in Proxy)
+# Policy: newly connected LAN devices default to direct 5G (bypass=1, NOT using Clash).
+# Only devices explicitly enabled by admin in CLASH_ALLOW_CONF route into Mihomo TUN (table 2022).
+apply_bypass_all() {
+    local applied=0 ip
+    BYPASS_BACKEND=none
+
+    # 1. nftables: mark non-Clash LAN traffic 0x100 so it passes mu300_vpn kill-switch forward chain
+    if command -v nft >/dev/null 2>&1; then
+        nft delete table inet melonair_bypass 2>/dev/null || true
+        if nft add table inet melonair_bypass 2>/dev/null &&
+           nft add set inet melonair_bypass clash_allow_v4 '{ type ipv4_addr; }' 2>/dev/null &&
+           nft add chain inet melonair_bypass prerouting '{ type filter hook prerouting priority -150; policy accept; }' 2>/dev/null; then
+            if [ -s "$CLASH_ALLOW_CONF" ]; then
+                while read -r ip; do
+                    case $ip in ''|'#'*) continue ;; esac
+                    nft add element inet melonair_bypass clash_allow_v4 "{ $ip }" 2>/dev/null || true
+                done < "$CLASH_ALLOW_CONF"
+            fi
+            nft add rule inet melonair_bypass prerouting ip saddr "$LAN_SUBNET" ip saddr != @clash_allow_v4 meta mark set 0x00000100 accept 2>/dev/null || true
+            # Allow marked direct LAN traffic through mu300_vpn forward kill-switch (idempotent)
+            if nft list chain inet mu300_vpn forward >/dev/null 2>&1; then
+                if ! nft list chain inet mu300_vpn forward 2>/dev/null | grep -q 'meta mark 0x00000100 accept'; then
+                    nft insert rule inet mu300_vpn forward meta mark 0x00000100 accept 2>/dev/null || true
+                fi
+            fi
+            BYPASS_BACKEND=nft
+            applied=1
+        fi
+    fi
+
+    # 2. ip rule: pref 480 local LAN -> main; pref 490 allowed IPs -> table 2022 (Mihomo);
+    #    pref 500 all other LAN IPs -> main (direct 5G, bypassing Mihomo)
+    if command -v ip >/dev/null 2>&1; then
+        while ip -4 rule del pref 480 2>/dev/null; do :; done
+        while ip -4 rule del pref 490 2>/dev/null; do :; done
+        while ip -4 rule del pref 500 2>/dev/null; do :; done
+
+        ip -4 rule add from all to "$LAN_SUBNET" lookup main pref 480 2>/dev/null || true
+        if [ -s "$CLASH_ALLOW_CONF" ]; then
+            while read -r ip; do
+                case $ip in ''|'#'*) continue ;; esac
+                ip -4 rule add from "${ip}/32" lookup 2022 pref 490 2>/dev/null || true
+            done < "$CLASH_ALLOW_CONF"
+        fi
+        ip -4 rule add from "$LAN_SUBNET" lookup main pref 500 2>/dev/null || true
+        [ "$applied" = 1 ] || { BYPASS_BACKEND=iprule; applied=1; }
+    fi
+
+    [ "$applied" = 1 ]
+}
+
+m_client_bypass_set() {
+    ensure_dirs
+    local ip byp tmp
+    inp '@.ip'; ip=$V
+    inp '@.bypass'; byp=$V
+
+    allowed "$ip" "$IP4_ERE" || { refuse 'Invalid IPv4 address'; return; }
+    case $byp in
+        1|true)  byp=1 ;;
+        0|false) byp=0 ;;
+        *) refuse 'bypass must be 0 or 1'; return ;;
+    esac
+
+    tmp="$CONF_DIR/clash-allow.conf.tmp.$$"
+    (umask 077; : > "$tmp")
+    if [ -r "$CLASH_ALLOW_CONF" ]; then
+        awk -v ip="$ip" '!/^#/ && NF >= 1 && $1 != ip { print $1 }' "$CLASH_ALLOW_CONF" > "$tmp"
+    fi
+    # bypass=0 means ENABLE Clash for this device (add to allowlist); bypass=1 means disable Clash (direct)
+    if [ "$byp" = 0 ]; then
+        printf '%s\n' "$ip" >> "$tmp"
+    fi
+    chmod 600 "$tmp" 2>/dev/null
+    mv -f "$tmp" "$CLASH_ALLOW_CONF"
+
+    if apply_bypass_all; then
+        printf '{"ok":1,"ip":%s,"bypass":%d,"clash_enabled":%d,"policy":"allowlist","backend":%s}\n' \
+            "$(json_str "$ip")" "$byp" "$((1 - byp))" "$(json_str "$BYPASS_BACKEND")"
+    else
+        refuse 'Clash policy saved, but neither nftables nor ip rule is available'
+    fi
+}
+
+# ----------------------------------------------------------------- Mihomo API
+discover_mihomo() {
+    MIHOMO_HOST='127.0.0.1:9090'
+    MIHOMO_SECRET=''
+    local cfg c_host c_sec
+
+    # Optional explicit override in /etc/melon-air/mihomo.conf
+    if [ -r "$CONF_DIR/mihomo.conf" ]; then
+        c_host=$(conf_get "$CONF_DIR/mihomo.conf" CONTROLLER)
+        c_sec=$(conf_get "$CONF_DIR/mihomo.conf" SECRET)
+        [ -n "$c_host" ] && MIHOMO_HOST=$c_host
+        [ -n "$c_sec" ] && MIHOMO_SECRET=$c_sec
+        return 0
+    fi
+
+    # Probe standard Mihomo / mu300-vpn config files
+    for cfg in \
+        /run/mu300-vpn/mihomo.yaml \
+        /run/mu300-vpn/config.yaml \
+        /etc/mu300-vpn/mihomo/config.yaml \
+        /etc/mihomo/config.yaml \
+        /etc/clash/config.yaml \
+        /etc/mu300-vpn/profiles/*.yaml; do
+        [ -r "$cfg" ] || continue
+        c_host=$(awk -F: '/^[ \t]*external-controller[ \t]*:/ {
+            sub(/^[^:]*:[ \t]*/, ""); gsub(/["'"'"' \r\t]/, ""); print; exit
+        }' "$cfg" 2>/dev/null)
+        c_sec=$(awk -F: '/^[ \t]*secret[ \t]*:/ {
+            sub(/^[^:]*:[ \t]*/, ""); gsub(/["'"'"'\r]/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit
+        }' "$cfg" 2>/dev/null)
+        if [ -n "$c_host" ]; then
+            case $c_host in
+                0.0.0.0:*|:*|\[::\]:*) c_host="127.0.0.1:${c_host##*:}" ;;
+            esac
+            MIHOMO_HOST=$c_host
+        fi
+        if [ -n "$c_sec" ]; then
+            MIHOMO_SECRET=$c_sec
+        fi
+        [ -n "$c_host" ] || [ -n "$c_sec" ] && break
+    done
+}
+
+# Validate allowlisted Mihomo path:
+#   /proxies (GET)
+#   /proxies/<name> (GET, PUT)
+#   /proxies/<name>/delay[?timeout=5000&url=...] (GET)
+#   /rules (GET)
+#   /configs (GET, PATCH)
+#   /traffic (GET)
+#   /version (GET)
+#   /connections (GET, DELETE)
+#   /connections/<id> (DELETE)
+mihomo_path_ok() {
+    _m=$1 _p=$2
+    is_ascii_line "$_p" || return 1
+    case $_p in
+        *'..'*|*' '*|*'#'*|*'@'*|*'\\'*) return 1 ;;
+    esac
+    case $_m:$_p in
+        GET:/proxies|GET:/version|GET:/connections|DELETE:/connections|GET:/traffic|GET:/rules|GET:/configs|PATCH:/configs)
+            return 0 ;;
+        DELETE:/connections/*)
+            _cid=${_p#/connections/}
+            [ -n "$_cid" ] && [ "${#_cid}" -le 128 ] || return 1
+            printf '%s\n' "$_cid" | LC_ALL=C grep -Eqx -- '[A-Za-z0-9._-]+' || return 1
+            return 0 ;;
+        GET:/group/*)
+            _rest=${_p#/group/}
+            case $_rest in
+                */delay)
+                    _seg=${_rest%/delay}
+                    case $_seg in ''|*/*|*'?'*) return 1 ;; esac
+                    return 0 ;;
+                */delay\?*)
+                    _seg=${_rest%%/delay\?*}
+                    _qs=${_rest#*/delay\?}
+                    case $_seg in ''|*/*|*'?'*) return 1 ;; esac
+                    [ "${#_qs}" -le 256 ] || return 1
+                    printf '%s\n' "$_qs" | LC_ALL=C grep -Eqx -- '[A-Za-z0-9._~:/?&=+%-]+' || return 1
+                    return 0 ;;
+            esac ;;
+        GET:/proxies/*|PUT:/proxies/*)
+            _rest=${_p#/proxies/}
+            case $_m:$_rest in
+                GET:*/delay)
+                    _seg=${_rest%/delay}
+                    case $_seg in ''|*/*|*'?'*) return 1 ;; esac
+                    return 0 ;;
+                GET:*/delay\?*)
+                    _seg=${_rest%%/delay\?*}
+                    _qs=${_rest#*/delay\?}
+                    case $_seg in ''|*/*|*'?'*) return 1 ;; esac
+                    [ "${#_qs}" -le 256 ] || return 1
+                    printf '%s\n' "$_qs" | LC_ALL=C grep -Eqx -- '[A-Za-z0-9._~:/?&=+%-]+' || return 1
+                    return 0 ;;
+                GET:*|PUT:*)
+                    case $_rest in ''|*/*|*'?'*) return 1 ;; esac
+                    return 0 ;;
+            esac ;;
+    esac
+    return 1
+}
+
+m_mihomo_api() {
+    ensure_dirs
+    local method path body
+    inp '@.method'; method=${V:-GET}
+    inp '@.path'; path=$V
+    inp '@.body'; body=$V
+
+    case $method in GET|PUT|POST|PATCH|DELETE) ;; *) refuse 'Unsupported HTTP method'; return ;; esac
+    mihomo_path_ok "$method" "$path" || { refuse 'Path or method is not allowlisted for Mihomo API'; return; }
+    command -v curl >/dev/null 2>&1 || { refuse 'curl is not installed'; return; }
+
+    discover_mihomo
+    local url="http://${MIHOMO_HOST}${path}"
+    local cfgf="$RUN_DIR/mihomo.curl.$$"
+    local outf="$RUN_DIR/mihomo.out.$$"
+    local code=0 rc=0
+
+    (
+        umask 077
+        printf 'silent\nshow-error\n' > "$cfgf"
+        if [ -n "$MIHOMO_SECRET" ]; then
+            _msec=$(printf '%s' "$MIHOMO_SECRET" | tr -d '\r\n"\\')
+            printf 'header = "Authorization: Bearer %s"\n' "$_msec" >> "$cfgf"
+        fi
+        printf 'header = "Content-Type: application/json"\n' >> "$cfgf"
+    )
+
+    if [ "$path" = '/traffic' ]; then
+        # /traffic is a chunked NDJSON stream: grab the first line within 2s
+        curl --max-time 2 -K "$cfgf" -X GET "$url" 2>/dev/null | head -n 1 > "$outf"
+        code=200
+        [ -s "$outf" ] || rc=1
+    elif [ -n "$body" ]; then
+        code=$(printf '%s' "$body" | curl --max-time 25 -K "$cfgf" -X "$method" --data-binary @- -o "$outf" -w '%{http_code}' "$url" 2>/dev/null) || rc=$?
+    else
+        code=$(curl --max-time 25 -K "$cfgf" -X "$method" -o "$outf" -w '%{http_code}' "$url" 2>/dev/null) || rc=$?
+    fi
+
+    rm -f "$cfgf"
+    if [ "$rc" != 0 ] && [ ! -s "$outf" ]; then
+        rm -f "$outf"
+        refuse 'Failed to reach local Mihomo API' "http://${MIHOMO_HOST}"
+        return
+    fi
+
+    # Cap large /rules or /connections payloads before ubus IPC (e.g. 9000+ rules = 2 MB)
+    if [ "$path" = '/rules' ] && command -v jq >/dev/null 2>&1; then
+        jq -c '{total: ((.rules // []) | length), rules: ((.rules // [])[:200])}' "$outf" > "$outf.cap" 2>/dev/null && mv -f "$outf.cap" "$outf"
+    elif [ "$path" = '/connections' ] && command -v jq >/dev/null 2>&1; then
+        jq -c '{downloadTotal: (.downloadTotal // 0), uploadTotal: (.uploadTotal // 0), memory: (.memory // 0), connections: ((.connections // [])[:100])}' "$outf" > "$outf.cap" 2>/dev/null && mv -f "$outf.cap" "$outf"
+    fi
+
+    local raw parsed
+    raw=$(head -c 262144 "$outf" 2>/dev/null)
+    rm -f "$outf" "$outf.cap"
+
+    case $code in ''|*[!0-9]*) code=200 ;; esac
+    if [ -z "$raw" ]; then
+        printf '{"ok":1,"status":%d,"data":null}\n' "$code"
+    elif parsed=$(json_valid_val "$raw"); then
+        printf '{"ok":1,"status":%d,"data":%s}\n' "$code" "$parsed"
+    else
+        printf '{"ok":1,"status":%d,"data":%s}\n' "$code" "$(json_str "$raw")"
+    fi
+}
+
+# ----------------------------------------------------------------- Cloud AI
+ai_key_hint() {
+    _k=$1
+    _len=${#_k}
+    if [ "$_len" -eq 0 ]; then
+        printf ''
+    elif [ "$_len" -lt 10 ]; then
+        printf '***'
+    else
+        _pre=$(printf '%s' "$_k" | head -c 3)
+        _suf=$(printf '%s' "$_k" | tail -c 4)
+        printf '%s...%s' "$_pre" "$_suf"
+    fi
+}
+
+ai_emit_config() {
+    local en url model key has_key hint
+    en=$(conf_get "$AI_CONF" ENABLED); [ "$en" = 1 ] || en=0
+    url=$(conf_get "$AI_CONF" BASE_URL); [ -n "$url" ] || url='https://api.openai.com/v1'
+    model=$(conf_get "$AI_CONF" MODEL); [ -n "$model" ] || model='gpt-4o-mini'
+    key=$(conf_get "$AI_CONF" API_KEY)
+    if [ -n "$key" ]; then
+        has_key=1
+        hint=$(ai_key_hint "$key")
+    else
+        has_key=0
+        hint=''
+    fi
+    printf '{"ok":1,"enabled":%d,"base_url":%s,"model":%s,"has_key":%d,"key_hint":%s}\n' \
+        "$en" "$(json_str "$url")" "$(json_str "$model")" "$has_key" "$(json_str "$hint")"
+}
+
+m_ai_config_get() {
+    ensure_dirs
+    ai_emit_config
+}
+
+m_ai_config_set() {
+    ensure_dirs
+    local en url model key clear_key cur_key tmp
+    inp '@.enabled'; en=$V
+    inp '@.base_url'; url=$V
+    inp '@.model'; model=$V
+    inp '@.api_key'; key=$V
+    inp '@.clear_key'; clear_key=$V
+
+    case $en in
+        ''|0|false) en=0 ;;
+        1|true)     en=1 ;;
+        *) refuse 'enabled must be 0 or 1'; return ;;
+    esac
+
+    if [ -z "$url" ]; then
+        url=$(conf_get "$AI_CONF" BASE_URL)
+        [ -n "$url" ] || url='https://api.openai.com/v1'
+    fi
+    # Strip trailing slash
+    url=${url%/}
+    allowed "$url" 'https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~:/@-]*)?' || {
+        refuse 'base_url must be a valid https:// URL'; return
+    }
+    # Block obvious SSRF loopback/link-local targets
+    case $url in
+        https://localhost*|https://127.*|https://0.0.0.0*|https://169.254.*|https://\[::1\]*)
+            refuse 'base_url cannot target loopback or link-local addresses'; return ;;
+    esac
+
+    if [ -z "$model" ]; then
+        model=$(conf_get "$AI_CONF" MODEL)
+        [ -n "$model" ] || model='gpt-4o-mini'
+    fi
+    allowed "$model" '[A-Za-z0-9._:/-]{1,128}' || {
+        refuse 'Invalid model name'; return
+    }
+
+    cur_key=$(conf_get "$AI_CONF" API_KEY)
+    if [ "$clear_key" = 1 ] || [ "$clear_key" = true ]; then
+        key=''
+    elif [ -n "$key" ]; then
+        [ "${#key}" -le 512 ] && allowed "$key" '[A-Za-z0-9._:+=/@-]+' || {
+            refuse 'Invalid API key format'; return
+        }
+    else
+        key=$cur_key
+    fi
+
+    tmp="$CONF_DIR/ai.conf.tmp.$$"
+    (
+        umask 077
+        printf 'ENABLED=%s\n' "$en"
+        printf 'BASE_URL=%s\n' "$url"
+        printf 'MODEL=%s\n' "$model"
+        printf 'API_KEY=%s\n' "$key"
+    ) > "$tmp"
+    chmod 600 "$tmp" 2>/dev/null
+    mv -f "$tmp" "$AI_CONF"
+
+    ai_emit_config
+}
+
+# ----------------------------------------------------------------- Event Log & Diag
+log_event() {
+    local etype=$1 emsg=$2 ts line
+    ts=$(date '+%Y-%m-%d %H:%M:%S')
+    emsg=$(printf '%s' "$emsg" | LC_ALL=C tr '\r\n\t' '   ' | head -c 256)
+    line="$ts [$etype] $emsg"
+    printf '%s\n' "$line" >> "$EVENTS_LOG" 2>/dev/null || return 0
+    if [ "$(wc -l < "$EVENTS_LOG" 2>/dev/null || echo 0)" -gt 200 ]; then
+        tail -n 200 "$EVENTS_LOG" > "${EVENTS_LOG}.t.$$" 2>/dev/null && mv -f "${EVENTS_LOG}.t.$$" "$EVENTS_LOG"
+    fi
+}
+
+m_event_log() {
+    ensure_dirs
+    local etype emsg
+    inp '@.type'; etype=${V:-ui}
+    inp '@.msg'; emsg=$V
+    case $etype in ui|ai|qos|portal|wifi|clash|system) ;; *) refuse 'Invalid event type'; return ;; esac
+    [ -n "$emsg" ] || { refuse 'Event message cannot be empty'; return; }
+    log_event "$etype" "$emsg"
+    printf '{"ok":1,"ts":%s}\n' "$(date +%s)"
+}
+
+discover_mihomo_proxy() {
+    MIHOMO_PROXY='http://127.0.0.1:7890'
+    local cfg port
+    for cfg in /run/mu300-vpn/mihomo.yaml /run/mu300-vpn/config.yaml /etc/mu300-vpn/mihomo/config.yaml /etc/mihomo/config.yaml /etc/clash/config.yaml; do
+        [ -r "$cfg" ] || continue
+        port=$(awk -F: '/^[ \t]*(mixed-port|port)[ \t]*:/ { gsub(/[^0-9]/, "", $2); if ($2 != "") { print $2; exit } }' "$cfg" 2>/dev/null)
+        if [ -n "$port" ] && [ "$port" -gt 0 ] && [ "$port" -le 65535 ] 2>/dev/null; then
+            MIHOMO_PROXY="http://127.0.0.1:${port}"
+            break
+        fi
+    done
+}
+
+redact_log_line() {
+    sed -E \
+        -e 's#(Bearer|token|secret|password|apikey|api_key)[=: ]+[^[:space:]"'\'',}]+#\1=[hidden]#gi' \
+        -e 's#(https?://[^/:[:space:]]+:)[^@[:space:]]+@#\1[hidden]@#g' \
+        -e 's#([?&](token|key|secret|password|auth)=)[^&[:space:]]+#\1[hidden]#gi'
+}
+
+m_diag_snapshot() {
+    ensure_dirs
+    local now uptime load mem_tot mem_avail temp_c
+    now=$(date +%s)
+    uptime=$(awk '{ printf "%d", $1 }' /proc/uptime 2>/dev/null || echo 0)
+    load=$(awk '{ printf "%s %s %s", $1, $2, $3 }' /proc/loadavg 2>/dev/null || echo '0.00 0.00 0.00')
+    mem_tot=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+    mem_avail=$(awk '/^MemAvailable:/{print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+    temp_c=$(awk 'BEGIN{m=0} {v=$1+0; if(v>1000) v=v/1000; if(v>m) m=v} END{printf "%.1f", m}' /sys/class/thermal/thermal_zone*/temp 2>/dev/null || echo 0.0)
+
+    # Cached 5G RF snapshot (no AT, never includes IMSI/ICCID/IMEI/MSISDN)
+    local sigf='/var/run/unisoc-modem/sig.json'
+    local sig_src='' rsrp=null sinr=null band='' pci=null wan_up=0
+    if [ -r "$sigf" ]; then
+        sig_src=$(jfilter '@.sig_src' < "$sigf" 2>/dev/null | head -n 1)
+        rsrp=$(jfilter '@.sig.rsrp' < "$sigf" 2>/dev/null | head -n 1); case $rsrp in ''|*[!0-9.-]*) rsrp=null ;; esac
+        sinr=$(jfilter '@.sig.sinr' < "$sigf" 2>/dev/null | head -n 1); case $sinr in ''|*[!0-9.-]*) sinr=null ;; esac
+        band=$(jfilter '@.sig.band' < "$sigf" 2>/dev/null | head -n 1)
+        pci=$(jfilter '@.sig.pci' < "$sigf" 2>/dev/null | head -n 1); case $pci in ''|*[!0-9]*) pci=null ;; esac
+    fi
+    [ -d /sys/class/net/sipa_eth0 ] && [ "$(cat /sys/class/net/sipa_eth0/operstate 2>/dev/null)" = up ] && wan_up=1
+
+    # Wi-Fi summary (no PSK/key!)
+    local w_iface='wlan0' w_ssid='' w_ch='' w_band='' w_cn=0
+    if command -v uci >/dev/null 2>&1; then
+        w_ssid=$(uci -q get wireless.default_radio0.ssid 2>/dev/null || uci -q get wireless.@wifi-iface[0].ssid 2>/dev/null || true)
+        w_ch=$(uci -q get wireless.radio0.channel 2>/dev/null || true)
+        w_band=$(uci -q get wireless.radio0.band 2>/dev/null || true)
+    fi
+    if command -v iw >/dev/null 2>&1; then
+        w_cn=$(iw dev "$w_iface" station dump 2>/dev/null | grep -c '^Station ' || echo 0)
+    fi
+
+    # Clash / Mihomo status + last 40 sanitized log lines
+    local c_run=0 c_mode='' c_logs_json='[]'
+    discover_mihomo
+    if command -v curl >/dev/null 2>&1; then
+        local c_cfgf="$RUN_DIR/diag.curl.$$"
+        (umask 077; printf 'silent\n' > "$c_cfgf"
+         [ -n "$MIHOMO_SECRET" ] && printf 'header = "Authorization: Bearer %s"\n' "$(printf '%s' "$MIHOMO_SECRET" | tr -d '\r\n"\\')" >> "$c_cfgf")
+        local c_out
+        c_out=$(curl --max-time 2 -K "$c_cfgf" "http://${MIHOMO_HOST}/configs" 2>/dev/null || true)
+        rm -f "$c_cfgf"
+        if [ -n "$c_out" ]; then
+            c_run=1
+            c_mode=$(printf '%s' "$c_out" | jfilter '@.mode' 2>/dev/null | head -n 1)
+        fi
+    fi
+    local raw_logs=''
+    if [ -x /opt/mu300/bin/mu300-vpn ]; then
+        raw_logs=$(/opt/mu300/bin/mu300-vpn logs mihomo -n 40 2>/dev/null | redact_log_line || true)
+    elif command -v logread >/dev/null 2>&1; then
+        raw_logs=$(logread 2>/dev/null | grep -iE 'mihomo|clash|mu300-vpn' | tail -n 40 | redact_log_line || true)
+    fi
+    if [ -n "$raw_logs" ]; then
+        c_logs_json=$(printf '%s\n' "$raw_logs" | awk "$JSON_ESC"'
+            BEGIN { printf "["; f=1 }
+            { if (!f) printf ","; f=0; printf "\"%s\"", jesc($0) }
+            END { printf "]" }')
+    fi
+
+    # Connectivity quick probe (2s budget)
+    local dns_ok=0 direct_ms=null proxy_ms=null t_sec
+    if command -v curl >/dev/null 2>&1; then
+        t_sec=$(curl --max-time 2 -s -o /dev/null -w '%{time_connect}' https://www.gstatic.com/generate_204 2>/dev/null || true)
+        if [ -n "$t_sec" ] && [ "$t_sec" != "0.000000" ] && [ "$t_sec" != "0.000" ]; then
+            dns_ok=1
+            direct_ms=$(awk -v t="$t_sec" 'BEGIN{ printf "%.0f", t*1000 }')
+        fi
+        if [ "$c_run" = 1 ]; then
+            discover_mihomo_proxy
+            t_sec=$(curl --max-time 2 -s -x "$MIHOMO_PROXY" -o /dev/null -w '%{time_connect}' https://www.gstatic.com/generate_204 2>/dev/null || true)
+            if [ -n "$t_sec" ] && [ "$t_sec" != "0.000000" ] && [ "$t_sec" != "0.000" ]; then
+                proxy_ms=$(awk -v t="$t_sec" 'BEGIN{ printf "%.0f", t*1000 }')
+            fi
+        fi
+    fi
+
+    # Recent events (last 30)
+    local events_json='[]'
+    if [ -r "$EVENTS_LOG" ]; then
+        events_json=$(tail -n 30 "$EVENTS_LOG" 2>/dev/null | awk "$JSON_ESC"'
+            BEGIN { printf "["; f=1 }
+            { if (!f) printf ","; f=0; printf "\"%s\"", jesc($0) }
+            END { printf "]" }')
+    fi
+
+    printf '{"ok":1,"ts":%s,"hardware":{"uptime":%s,"load":%s,"mem_total_kb":%s,"mem_avail_kb":%s,"temp_c":%s},"cellular":{"sig_src":%s,"rsrp":%s,"sinr":%s,"band":%s,"pci":%s,"wan_up":%d},"wifi":{"iface":%s,"ssid":%s,"channel":%s,"band":%s,"clients_n":%s},"clash":{"running":%d,"engine":"mihomo","mode":%s,"logs_tail":%s},"connectivity":{"dns_ok":%d,"direct_ms":%s,"proxy_ms":%s},"events":%s}\n' \
+        "$now" "$(json_num "$uptime")" "$(json_str "$load")" "$(json_num "$mem_tot")" "$(json_num "$mem_avail")" "$temp_c" \
+        "$(json_str "$sig_src")" "$rsrp" "$sinr" "$(json_str "$band")" "$pci" "$wan_up" \
+        "$(json_str "$w_iface")" "$(json_str "$w_ssid")" "$(json_str "$w_ch")" "$(json_str "$w_band")" "$(json_num "$w_cn")" \
+        "$c_run" "$(json_str "$c_mode")" "$c_logs_json" \
+        "$dns_ok" "$direct_ms" "$proxy_ms" "$events_json"
+}
+
+# ----------------------------------------------------------------- SpeedTest
+speedtest_history_json() {
+    if [ ! -s "$SPEEDTEST_JSONL" ]; then
+        printf '[]'
+        return 0
+    fi
+    awk 'BEGIN{printf "["; f=1} NF>0{if(!f)printf ","; f=0; printf "%s", $0} END{printf "]"}' "$SPEEDTEST_JSONL"
+}
+
+speedtest_probe() {
+    local proxy_url=$1 dl_url=$2 ul_url=$3 server=$4
+    local p_args='' p1 p2 p3 ping_ms jitter_ms dl_bps ul_bps dl_mbps ul_mbps
+    local tmp_p="$RUN_DIR/st.pings.$$"
+    : > "$tmp_p"
+    for _i in 1 2 3; do
+        if [ -n "$proxy_url" ]; then
+            curl --max-time 3 -s -I -x "$proxy_url" -o /dev/null -w '%{time_connect}\n' "$dl_url" >> "$tmp_p" 2>/dev/null || true
+        else
+            curl --max-time 3 -s -I -o /dev/null -w '%{time_connect}\n' "$dl_url" >> "$tmp_p" 2>/dev/null || true
+        fi
+    done
+    read -r ping_ms jitter_ms <<EOF_ST
+$(awk '{ v=$1+0; if(v>0){ n++; a[n]=v*1000; s+=a[n] } } END {
+    if (n==0) { print "0 0"; exit }
+    avg = s/n; j = 0
+    for (i=2; i<=n; i++) { d = a[i]-a[i-1]; if (d<0) d=-d; j += d }
+    if (n>1) j = j/(n-1)
+    printf "%.1f %.1f\n", avg, j
+}' "$tmp_p")
+EOF_ST
+    rm -f "$tmp_p"
+
+    if [ "$ping_ms" = "0" ] || [ -z "$ping_ms" ]; then
+        printf '{"error":"Probe unreachable","server":%s}' "$(json_str "$server")"
+        return 0
+    fi
+
+    if [ -n "$proxy_url" ]; then
+        dl_bps=$(curl --max-time 8 -s -x "$proxy_url" -o /dev/null -w '%{speed_download}' "$dl_url" 2>/dev/null || echo 0)
+        ul_bps=$(dd if=/dev/zero bs=65536 count=12 2>/dev/null | curl --max-time 6 -s -x "$proxy_url" -X POST --data-binary @- -o /dev/null -w '%{speed_upload}' "$ul_url" 2>/dev/null || echo 0)
+    else
+        dl_bps=$(curl --max-time 8 -s -o /dev/null -w '%{speed_download}' "$dl_url" 2>/dev/null || echo 0)
+        ul_bps=$(dd if=/dev/zero bs=65536 count=12 2>/dev/null | curl --max-time 6 -s -X POST --data-binary @- -o /dev/null -w '%{speed_upload}' "$ul_url" 2>/dev/null || echo 0)
+    fi
+    dl_mbps=$(awk -v b="${dl_bps:-0}" 'BEGIN{ printf "%.1f", (b+0)*8/1000000 }')
+    ul_mbps=$(awk -v b="${ul_bps:-0}" 'BEGIN{ printf "%.1f", (b+0)*8/1000000 }')
+
+    printf '{"ping_ms":%s,"jitter_ms":%s,"dl_mbps":%s,"ul_mbps":%s,"server":%s}' \
+        "$ping_ms" "$jitter_ms" "$dl_mbps" "$ul_mbps" "$(json_str "$server")"
+}
+
+m_speedtest_status() {
+    ensure_dirs
+    local hist last
+    hist=$(speedtest_history_json)
+    if [ -s "$SPEEDTEST_JSONL" ]; then
+        last=$(head -n 1 "$SPEEDTEST_JSONL")
+    else
+        last=null
+    fi
+    printf '{"ok":1,"running":0,"last":%s,"history":%s}\n' "$last" "$hist"
+}
+
+m_speedtest_run() {
+    ensure_dirs
+    local mode url dl_url ul_url server now res_d=null res_p=null entry hist
+    inp '@.mode'; mode=${V:-direct}
+    inp '@.url'; url=$V
+    case $mode in direct|proxy|both) ;; *) refuse 'mode must be direct, proxy, or both'; return ;; esac
+    command -v curl >/dev/null 2>&1 || { refuse 'curl is not installed'; return; }
+
+    dl_url='https://speed.cloudflare.com/__down?bytes=5000000'
+    ul_url='https://speed.cloudflare.com/__up'
+    server='speed.cloudflare.com'
+    if [ -n "$url" ]; then
+        [ "${#url}" -le 256 ] && allowed "$url" 'https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~:/?&=+%-]*)?' || {
+            refuse 'Invalid speedtest URL'; return
+        }
+        case $url in
+            https://localhost*|https://127.*|https://0.0.0.0*|https://169.254.*|https://\[::1\]*)
+                refuse 'Speedtest URL cannot target loopback or link-local addresses'; return ;;
+        esac
+        dl_url=$url
+        server=$(printf '%s' "$url" | sed -E 's#^https://([^/:]+).*#\1#')
+    fi
+
+    now=$(date +%s)
+    if [ "$mode" = direct ] || [ "$mode" = both ]; then
+        res_d=$(speedtest_probe '' "$dl_url" "$ul_url" "$server")
+    fi
+    if [ "$mode" = proxy ] || [ "$mode" = both ]; then
+        discover_mihomo_proxy
+        res_p=$(speedtest_probe "$MIHOMO_PROXY" "$dl_url" "$ul_url" "$server")
+    fi
+
+    entry=$(printf '{"ts":%s,"mode":%s,"direct":%s,"proxy":%s}' "$now" "$(json_str "$mode")" "$res_d" "$res_p")
+    # Prepend newest run and cap to last 5 runs
+    local tmp="$RUN_DIR/st.jsonl.$$"
+    { printf '%s\n' "$entry"; [ -r "$SPEEDTEST_JSONL" ] && head -n 4 "$SPEEDTEST_JSONL"; } > "$tmp"
+    mv -f "$tmp" "$SPEEDTEST_JSONL"
+    hist=$(speedtest_history_json)
+    printf '%s\n' "$hist" > "$SPEEDTEST_FILE" 2>/dev/null || true
+    log_event system "SpeedTest ($mode) completed"
+
+    printf '{"ok":1,"ts":%s,"mode":%s,"direct":%s,"proxy":%s,"history":%s}\n' \
+        "$now" "$(json_str "$mode")" "$res_d" "$res_p" "$hist"
+}
+
+# ----------------------------------------------------------------- Wi-Fi Channel Scan
+m_wifi_channel_scan() {
+    local iface radio cur_ch band scan_out
+    inp '@.radio'; radio=${V:-radio0}
+    allowed "$radio" '[A-Za-z0-9_]{1,32}' || { refuse 'Invalid wireless radio'; return; }
+    inp '@.iface'; iface=${V:-wlan0}
+    allowed "$iface" '[A-Za-z0-9._-]{1,15}' || { refuse 'Invalid wireless interface'; return; }
+
+    cur_ch=0
+    band='5g'
+    if command -v uci >/dev/null 2>&1; then
+        cur_ch=$(uci -q get "wireless.$radio.channel" 2>/dev/null || echo 0)
+        band=$(uci -q get "wireless.$radio.band" 2>/dev/null || echo 5g)
+    fi
+    case $cur_ch in ''|*[!0-9]*) cur_ch=0 ;; esac
+    case $band in 2g|2.4g) band='2g' ;; *) band='5g' ;; esac
+
+    scan_out=''
+    if command -v iwinfo >/dev/null 2>&1; then
+        if [ "$cur_ch" = 0 ]; then
+            cur_ch=$(iwinfo "$iface" info 2>/dev/null | awk '/Channel:/{for(i=1;i<=NF;i++) if($i=="Channel:"){print $(i+1); exit}}' || echo 0)
+            case $cur_ch in ''|*[!0-9]*) cur_ch=0 ;; esac
+        fi
+        scan_out=$(iwinfo "$iface" scan 2>/dev/null || true)
+    elif command -v iw >/dev/null 2>&1; then
+        scan_out=$(iw dev "$iface" scan 2>/dev/null | awk '
+            function emit() {
+                if (ch) { print "Channel:", ch; if (sig != "") print "Signal:", sig, "dBm" }
+            }
+            /^BSS / { emit(); ch=""; sig="" }
+            /DS Parameter set: channel/ || /primary channel:/ { ch=$NF }
+            /signal:/ { sig=$2 }
+            END { emit() }')
+    fi
+    if [ "$cur_ch" -ge 1 ] && [ "$cur_ch" -le 14 ]; then band='2g'; fi
+    case $scan_out in *Channel:*) ;; *) refuse '没有可用的扫描结果，请保留当前信道'; return ;; esac
+
+    printf '%s\n' "$scan_out" | awk -v iface="$iface" -v band="$band" -v cur="$cur_ch" "$JSON_ESC"'
+    /Channel:/ {
+        for (i=1; i<=NF; i++) if ($i == "Channel:") { c = $(i+1)+0; if (c > 0) { cnt[c]++; last_c = c } }
+    }
+    /Signal:/ {
+        for (i=1; i<=NF; i++) if ($i == "Signal:") {
+            s = $(i+1)+0
+            if (last_c > 0 && (!(last_c in maxr) || s > maxr[last_c])) maxr[last_c] = s
+        }
+    }
+    END {
+        if (band == "2g") {
+            n = split("1 6 11 2 3 4 5 7 8 9 10 12 13", chs, " ")
+        } else {
+            n = split("36 40 44 48 149 153 157 161 165", chs, " ")
+        }
+        printf "{\"ok\":1,\"iface\":\"%s\",\"band\":\"%s\",\"current_channel\":%d,\"channels\":[", jesc(iface),band,cur
+        for (i=1; i<=n; i++) {
+            c = chs[i]+0
+            if (i>1) printf ","
+            printf "{\"channel\":%d,\"dfs\":0,\"neighbors\":%d,\"max_rssi\":%s}", c,cnt[c]+0,(c in maxr ? maxr[c] : "null")
+        }
+        printf "]}\n"
+    }'
+}
+
+# ----------------------------------------------------------------- Captive Portal (melon_portal)
+resolve_arp_pair() {
+    # Sets R_IP and R_MAC from inputs + /proc/net/arp + dhcp.leases
+    R_IP=$1
+    R_MAC=$(lower "$2")
+    if [ -z "$R_MAC" ] && [ -n "$R_IP" ]; then
+        if [ -r "$ARP_FILE" ]; then
+            R_MAC=$(awk -v ip="$R_IP" '$1 == ip && $4 ~ /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/ && $4 != "00:00:00:00:00:00" { print tolower($4); exit }' "$ARP_FILE" 2>/dev/null)
+        fi
+        if [ -z "$R_MAC" ] && [ -r "$LEASES_FILE" ]; then
+            R_MAC=$(awk -v ip="$R_IP" '$3 == ip { print tolower($2); exit }' "$LEASES_FILE" 2>/dev/null)
+        fi
+    elif [ -z "$R_IP" ] && [ -n "$R_MAC" ]; then
+        if [ -r "$ARP_FILE" ]; then
+            R_IP=$(awk -v m="$R_MAC" 'tolower($4) == m { print $1; exit }' "$ARP_FILE" 2>/dev/null)
+        fi
+        if [ -z "$R_IP" ] && [ -r "$LEASES_FILE" ]; then
+            R_IP=$(awk -v m="$R_MAC" 'tolower($2) == m { print $3; exit }' "$LEASES_FILE" 2>/dev/null)
+        fi
+    fi
+}
+
+sync_portal_pending_json() {
+    if [ ! -s "$PORTAL_PENDING_TSV" ]; then
+        printf '[]\n' > "$PORTAL_PENDING_JSON" 2>/dev/null || true
+        return 0
+    fi
+    awk -F'\t' "$JSON_ESC"'
+        BEGIN { printf "["; f=1 }
+        NF >= 5 {
+            if (!f) printf ","; f=0
+            printf "{\"mac\":\"%s\",\"ip\":\"%s\",\"name\":\"%s\",\"note\":\"%s\",\"ts\":%s}",
+                jesc($1), jesc($2), jesc($3), jesc($4), ($5 ~ /^[0-9]+$/ ? $5 : 0)
+        }
+        END { printf "]\n" }
+    ' "$PORTAL_PENDING_TSV" > "$PORTAL_PENDING_JSON" 2>/dev/null || true
+}
+
+apply_portal_nft() {
+    local en admin_mac now mac ip lim byp exp name
+    en=$(conf_get "$PORTAL_STATE" ENABLED); [ "$en" = 1 ] || en=0
+    admin_mac=$(lower "$(conf_get "$PORTAL_STATE" ADMIN_MAC)")
+    now=$(date +%s)
+
+    if ! command -v nft >/dev/null 2>&1; then
+        PORTAL_BACKEND=config-only
+        return 0
+    fi
+    nft delete table inet melon_portal 2>/dev/null || true
+    if [ "$en" != 1 ]; then
+        PORTAL_BACKEND=nft
+        return 0
+    fi
+
+    nft add table inet melon_portal 2>/dev/null || { PORTAL_BACKEND=none; return 1; }
+    nft add set inet melon_portal allowed_mac '{ type ether_addr; flags timeout; }' 2>/dev/null || return 1
+    if [ -n "$admin_mac" ]; then
+        nft add element inet melon_portal allowed_mac "{ $admin_mac }" 2>/dev/null || true
+    fi
+    # Exempt all MACs learned on USB bridge ports (usb0 / rndis0 / ecm0) so USB host is never locked out
+    if command -v bridge >/dev/null 2>&1; then
+        for mac in $(bridge fdb show br "$LAN_IFACE" 2>/dev/null | awk '$2=="dev" && ($3=="usb0" || $3=="rndis0" || $3=="ecm0") && $0 !~ /permanent/ { print tolower($1) }'); do
+            allowed "$mac" "$MAC_ERE" && nft add element inet melon_portal allowed_mac "{ $mac }" 2>/dev/null || true
+        done
+    fi
+    if [ -r "$PORTAL_CONF" ]; then
+        local pruned="$CONF_DIR/portal.conf.prune.$$" had_exp=0 rem
+        (umask 077; : > "$pruned")
+        while IFS='	' read -r mac ip lim byp exp name; do
+            case $mac in ''|'#'*) continue ;; esac
+            if [ -n "$exp" ] && [ "$exp" -gt 0 ] 2>/dev/null; then
+                rem=$((exp - now))
+                if [ "$rem" -le 0 ]; then
+                    had_exp=1
+                    continue
+                fi
+                nft add element inet melon_portal allowed_mac "{ $mac timeout ${rem}s }" 2>/dev/null || true
+            else
+                nft add element inet melon_portal allowed_mac "{ $mac }" 2>/dev/null || true
+            fi
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$mac" "$ip" "$lim" "$byp" "$exp" "$name" >> "$pruned"
+        done < "$PORTAL_CONF"
+        if [ "$had_exp" = 1 ]; then
+            chmod 600 "$pruned" 2>/dev/null; mv -f "$pruned" "$PORTAL_CONF"
+        else
+            rm -f "$pruned"
+        fi
+    fi
+
+    # Prerouting: ALWAYS exempt usb0 and admin/allowed MACs; redirect unapproved HTTP port 80 to router portal
+    nft add chain inet melon_portal prerouting '{ type nat hook prerouting priority -110; policy accept; }' 2>/dev/null || return 1
+    nft add rule inet melon_portal prerouting iifname '"usb0"' return 2>/dev/null || true
+    nft add rule inet melon_portal prerouting iifname != "\"$LAN_IFACE\"" return 2>/dev/null || true
+    nft add rule inet melon_portal prerouting ether saddr @allowed_mac return 2>/dev/null || true
+    nft add rule inet melon_portal prerouting ip daddr 192.168.77.1 return 2>/dev/null || true
+    nft add rule inet melon_portal prerouting tcp dport 80 redirect to :80 2>/dev/null || true
+
+    # Forward: ALWAYS exempt usb0 and allowed MACs; allow DNS/DHCP so captive portal detection triggers
+    nft add chain inet melon_portal forward '{ type filter hook forward priority -10; policy accept; }' 2>/dev/null || return 1
+    nft add rule inet melon_portal forward iifname '"usb0"' accept 2>/dev/null || true
+    nft add rule inet melon_portal forward iifname != "\"$LAN_IFACE\"" accept 2>/dev/null || true
+    nft add rule inet melon_portal forward ether saddr @allowed_mac accept 2>/dev/null || true
+    nft add rule inet melon_portal forward udp dport '{ 53, 67, 68 }' accept 2>/dev/null || true
+    nft add rule inet melon_portal forward drop 2>/dev/null || true
+
+    PORTAL_BACKEND=nft
+    return 0
+}
+
+m_portal_status() {
+    ensure_dirs
+    local en admin_mac now pend_json appr_json ex_json
+    en=$(conf_get "$PORTAL_STATE" ENABLED); [ "$en" = 1 ] || en=0
+    admin_mac=$(lower "$(conf_get "$PORTAL_STATE" ADMIN_MAC)")
+    now=$(date +%s)
+
+    if [ -n "$admin_mac" ]; then
+        ex_json="[$(json_str "$admin_mac")]"
+    else
+        ex_json='[]'
+    fi
+
+    sync_portal_pending_json
+    pend_json=$(cat "$PORTAL_PENDING_JSON" 2>/dev/null || echo '[]')
+    [ -n "$pend_json" ] || pend_json='[]'
+
+    if [ -s "$PORTAL_CONF" ]; then
+        appr_json=$(awk -F'\t' -v now="$now" "$JSON_ESC"'
+            BEGIN { printf "["; f=1 }
+            NF >= 6 && $1 !~ /^#/ {
+                exp_ts = ($5 ~ /^[0-9]+$/ ? $5+0 : 0)
+                if (exp_ts > 0 && exp_ts < now) next
+                if (!f) printf ","; f=0
+                printf "{\"mac\":\"%s\",\"ip\":\"%s\",\"limit_mbps\":%d,\"bypass\":%d,\"expires_at\":%d,\"name\":\"%s\"}",
+                    jesc($1), jesc($2), $3+0, $4+0, exp_ts, jesc($6)
+            }
+            END { printf "]" }
+        ' "$PORTAL_CONF")
+    else
+        appr_json='[]'
+    fi
+
+    printf '{"ok":1,"enabled":%d,"portal_url":"http://192.168.77.1/melon-air/portal.html","exempted_ifaces":["usb0"],"exempted_macs":%s,"pending":%s,"approved":%s}\n' \
+        "$en" "$ex_json" "$pend_json" "$appr_json"
+}
+
+m_portal_toggle() {
+    ensure_dirs
+    local en admin_mac cur_admin tmp ex_json
+    inp '@.enabled'; en=$V
+    inp '@.admin_mac'; admin_mac=$(lower "$V")
+
+    case $en in 1|true) en=1 ;; 0|false) en=0 ;; *) refuse 'enabled must be 0 or 1'; return ;; esac
+    cur_admin=$(lower "$(conf_get "$PORTAL_STATE" ADMIN_MAC)")
+    if [ -n "$admin_mac" ]; then
+        allowed "$admin_mac" "$MAC_ERE" || { refuse 'Invalid admin_mac'; return; }
+    else
+        admin_mac=$cur_admin
+    fi
+
+    tmp="$CONF_DIR/portal.state.tmp.$$"
+    (umask 077; printf 'ENABLED=%s\nADMIN_MAC=%s\n' "$en" "$admin_mac") > "$tmp"
+    chmod 600 "$tmp" 2>/dev/null
+    mv -f "$tmp" "$PORTAL_STATE"
+
+    apply_portal_nft || { refuse 'Failed to apply melon_portal nftables rules'; return; }
+    log_event portal "Captive portal set to enabled=$en (admin_mac=${admin_mac:-auto})"
+
+    if [ -n "$admin_mac" ]; then ex_json="[$(json_str "$admin_mac")]"; else ex_json='[]'; fi
+    printf '{"ok":1,"enabled":%d,"exempted_macs":%s,"backend":%s}\n' "$en" "$ex_json" "$(json_str "${PORTAL_BACKEND:-nft}")"
+}
+
+m_portal_submit() {
+    ensure_dirs
+    local name note ip mac now tmp
+    inp '@.name'; name=$V
+    inp '@.note'; note=$V
+    inp '@.ip'; ip=$V
+    inp '@.mac'; mac=$(lower "$V")
+
+    name=$(printf '%s' "$name" | tr '\t\r\n' '   ' | head -c 48)
+    note=$(printf '%s' "$note" | tr '\t\r\n' '   ' | head -c 120)
+    [ -n "$name" ] || { refuse 'Please enter a device name or nickname'; return; }
+
+    if [ -n "$ip" ]; then
+        allowed "$ip" "$IP4_ERE" || { refuse 'Invalid IPv4 address'; return; }
+    fi
+    if [ -n "$mac" ]; then
+        allowed "$mac" "$MAC_ERE" || { refuse 'Invalid MAC address'; return; }
+    fi
+    resolve_arp_pair "$ip" "$mac"
+    ip=$R_IP; mac=$R_MAC
+    [ -n "$mac" ] || { refuse 'Unable to resolve client MAC address'; return; }
+
+    # If already approved or exempted admin_mac, return approved immediately
+    local admin_mac
+    admin_mac=$(lower "$(conf_get "$PORTAL_STATE" ADMIN_MAC)")
+    if [ "$mac" = "$admin_mac" ] || { [ -r "$PORTAL_CONF" ] && awk -F'\t' -v m="$mac" -v now="$(date +%s)" '$1==m && ($5==0 || $5>=now){f=1} END{exit !f}' "$PORTAL_CONF"; }; then
+        printf '{"ok":1,"status":"approved","ip":%s,"mac":%s,"name":%s}\n' "$(json_str "$ip")" "$(json_str "$mac")" "$(json_str "$name")"
+        return
+    fi
+
+    now=$(date +%s)
+    tmp="$CONF_DIR/portal-pending.tmp.$$"
+    (umask 077; : > "$tmp")
+    if [ -r "$PORTAL_PENDING_TSV" ]; then
+        awk -F'\t' -v m="$mac" '$1 != m { print }' "$PORTAL_PENDING_TSV" > "$tmp"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$mac" "${ip:-}" "$name" "${note:-}" "$now" >> "$tmp"
+    mv -f "$tmp" "$PORTAL_PENDING_TSV"
+    sync_portal_pending_json
+
+    # Remove from rejected if re-submitting
+    if [ -r "$PORTAL_REJECTED" ]; then
+        awk -F'\t' -v m="$mac" '$1 != m { print }' "$PORTAL_REJECTED" > "$PORTAL_REJECTED.tmp.$$" && mv -f "$PORTAL_REJECTED.tmp.$$" "$PORTAL_REJECTED"
+    fi
+    log_event portal "Guest access requested: $name ($mac / ${ip:-unknown})"
+
+    # Optional webhook push via mu300-sms-forward if available (detached, non-blocking)
+    if [ -x /opt/mu300/bin/mu300-sms-forward ]; then
+        setsid /opt/mu300/bin/mu300-sms-forward notify "Melon-Air Wi-Fi 准入申请: $name ($mac ${ip:-})" </dev/null >/dev/null 2>&1 &
+    fi
+
+    printf '{"ok":1,"status":"pending","ip":%s,"mac":%s,"name":%s}\n' "$(json_str "$ip")" "$(json_str "$mac")" "$(json_str "$name")"
+}
+
+m_portal_check() {
+    ensure_dirs
+    local ip mac en admin_mac now status='unregistered' name='' exp=0
+    inp '@.ip'; ip=$V
+    inp '@.mac'; mac=$(lower "$V")
+    if [ -n "$ip" ]; then
+        allowed "$ip" "$IP4_ERE" || { refuse 'Invalid IPv4 address'; return; }
+    fi
+    if [ -n "$mac" ]; then
+        allowed "$mac" "$MAC_ERE" || { refuse 'Invalid MAC address'; return; }
+    fi
+    resolve_arp_pair "$ip" "$mac"
+    ip=$R_IP; mac=$R_MAC
+
+    en=$(conf_get "$PORTAL_STATE" ENABLED); [ "$en" = 1 ] || en=0
+    admin_mac=$(lower "$(conf_get "$PORTAL_STATE" ADMIN_MAC)")
+    now=$(date +%s)
+
+    if [ "$en" = 0 ] || { [ -n "$mac" ] && [ "$mac" = "$admin_mac" ]; }; then
+        status='approved'
+    elif [ -n "$mac" ] && [ -r "$PORTAL_CONF" ] && awk -F'\t' -v m="$mac" -v now="$now" '$1==m && ($5==0 || $5>=now){f=1} END{exit !f}' "$PORTAL_CONF"; then
+        status='approved'
+        name=$(awk -F'\t' -v m="$mac" '$1==m{print $6; exit}' "$PORTAL_CONF")
+        exp=$(awk -F'\t' -v m="$mac" '$1==m{print $5; exit}' "$PORTAL_CONF")
+    elif [ -n "$mac" ] && [ -r "$PORTAL_PENDING_TSV" ] && awk -F'\t' -v m="$mac" '$1==m{f=1} END{exit !f}' "$PORTAL_PENDING_TSV"; then
+        status='pending'
+        name=$(awk -F'\t' -v m="$mac" '$1==m{print $3; exit}' "$PORTAL_PENDING_TSV")
+    elif [ -n "$mac" ] && [ -r "$PORTAL_REJECTED" ] && awk -F'\t' -v m="$mac" '$1==m{f=1} END{exit !f}' "$PORTAL_REJECTED"; then
+        status='rejected'
+    fi
+
+    printf '{"ok":1,"enabled":%d,"status":%s,"ip":%s,"mac":%s,"name":%s,"expires_at":%s}\n' \
+        "$en" "$(json_str "$status")" "$(json_str "$ip")" "$(json_str "$mac")" "$(json_str "$name")" "$(json_num "$exp")"
+}
+
+m_portal_approve() {
+    ensure_dirs
+    local mac ip name lim byp ttl exp now tmp
+    inp '@.mac'; mac=$(lower "$V")
+    inp '@.ip'; ip=$V
+    inp '@.name'; name=$V
+    inp '@.limit_mbps'; lim=${V:-0}
+    inp '@.bypass'; byp=${V:-0}
+    inp '@.ttl_hours'; ttl=${V:-0}
+
+    allowed "$mac" "$MAC_ERE" || { refuse 'Invalid MAC address'; return; }
+    if [ -z "$ip" ] && [ -r "$PORTAL_PENDING_TSV" ]; then
+        ip=$(awk -F'\t' -v m="$mac" '$1==m{print $2; exit}' "$PORTAL_PENDING_TSV")
+    fi
+    if [ -z "$ip" ]; then
+        resolve_arp_pair '' "$mac"
+        ip=$R_IP
+    fi
+    if [ -n "$ip" ]; then
+        allowed "$ip" "$IP4_ERE" || { refuse 'Invalid IPv4 address'; return; }
+    fi
+    if [ -z "$name" ] && [ -r "$PORTAL_PENDING_TSV" ]; then
+        name=$(awk -F'\t' -v m="$mac" '$1==m{print $3; exit}' "$PORTAL_PENDING_TSV")
+    fi
+    name=$(printf '%s' "${name:-$mac}" | tr '\t\r\n' '   ' | head -c 48)
+    allowed "$lim" '(0|[1-9][0-9]{0,3})' && [ "$lim" -le 1000 ] || { refuse 'Invalid limit_mbps'; return; }
+    case $byp in 1|true) byp=1 ;; 0|false) byp=0 ;; *) refuse 'Invalid bypass'; return ;; esac
+    allowed "$ttl" '(0|[1-9][0-9]{0,2})' && [ "$ttl" -le 720 ] || { refuse 'ttl_hours must be 0..720'; return; }
+
+    now=$(date +%s)
+    if [ "$ttl" -gt 0 ]; then exp=$((now + ttl * 3600)); else exp=0; fi
+
+    # Persist to portal.conf
+    tmp="$CONF_DIR/portal.conf.tmp.$$"
+    (umask 077; : > "$tmp")
+    if [ -r "$PORTAL_CONF" ]; then
+        awk -F'\t' -v m="$mac" '$1 != m { print }' "$PORTAL_CONF" > "$tmp"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$mac" "${ip:-}" "$lim" "$byp" "$exp" "$name" >> "$tmp"
+    chmod 600 "$tmp" 2>/dev/null
+    mv -f "$tmp" "$PORTAL_CONF"
+
+    # Remove from pending & rejected
+    if [ -r "$PORTAL_PENDING_TSV" ]; then
+        awk -F'\t' -v m="$mac" '$1 != m { print }' "$PORTAL_PENDING_TSV" > "$PORTAL_PENDING_TSV.tmp.$$" && mv -f "$PORTAL_PENDING_TSV.tmp.$$" "$PORTAL_PENDING_TSV"
+        sync_portal_pending_json
+    fi
+    if [ -r "$PORTAL_REJECTED" ]; then
+        awk -F'\t' -v m="$mac" '$1 != m { print }' "$PORTAL_REJECTED" > "$PORTAL_REJECTED.tmp.$$" && mv -f "$PORTAL_REJECTED.tmp.$$" "$PORTAL_REJECTED"
+    fi
+
+    # Apply nftables portal allowlist
+    apply_portal_nft >/dev/null 2>&1 || true
+
+    # Apply QoS & bypass if IP is known
+    if [ -n "$ip" ]; then
+        if [ "$lim" -gt 0 ]; then
+            local qtmp="$CONF_DIR/qos.conf.tmp.$$"
+            (umask 077; : > "$qtmp")
+            [ -r "$QOS_CONF" ] && awk -v ip="$ip" -v mac="$mac" '!/^#/ && NF>=3 && $2!=ip && tolower($1)!=mac { print $1, $2, $3 }' "$QOS_CONF" > "$qtmp"
+            printf '%s %s %s\n' "$mac" "$ip" "$lim" >> "$qtmp"
+            chmod 600 "$qtmp" 2>/dev/null; mv -f "$qtmp" "$QOS_CONF"
+            apply_qos_all >/dev/null 2>&1 || true
+        fi
+        local btmp="$CONF_DIR/clash-allow.conf.tmp.$$"
+        (umask 077; : > "$btmp")
+        [ -r "$CLASH_ALLOW_CONF" ] && awk -v ip="$ip" '!/^#/ && NF>=1 && $1!=ip { print $1 }' "$CLASH_ALLOW_CONF" > "$btmp"
+        if [ "$byp" = 0 ]; then
+            printf '%s\n' "$ip" >> "$btmp"
+        fi
+        chmod 600 "$btmp" 2>/dev/null; mv -f "$btmp" "$CLASH_ALLOW_CONF"
+        apply_bypass_all >/dev/null 2>&1 || true
+    fi
+
+    log_event portal "Approved guest $name ($mac, limit=${lim}Mbps, bypass=$byp, ttl=${ttl}h)"
+    printf '{"ok":1,"mac":%s,"ip":%s,"name":%s,"limit_mbps":%d,"bypass":%d,"expires_at":%d}\n' \
+        "$(json_str "$mac")" "$(json_str "$ip")" "$(json_str "$name")" "$lim" "$byp" "$exp"
+}
+
+m_portal_reject() {
+    ensure_dirs
+    local mac blk now
+    inp '@.mac'; mac=$(lower "$V")
+    inp '@.block'; blk=${V:-0}
+    allowed "$mac" "$MAC_ERE" || { refuse 'Invalid MAC address'; return; }
+    case $blk in 1|true) blk=1 ;; 0|false) blk=0 ;; *) refuse 'block must be 0 or 1'; return ;; esac
+
+    if [ -r "$PORTAL_PENDING_TSV" ]; then
+        awk -F'\t' -v m="$mac" '$1 != m { print }' "$PORTAL_PENDING_TSV" > "$PORTAL_PENDING_TSV.tmp.$$" && mv -f "$PORTAL_PENDING_TSV.tmp.$$" "$PORTAL_PENDING_TSV"
+        sync_portal_pending_json
+    fi
+    now=$(date +%s)
+    printf '%s\t%s\n' "$mac" "$now" >> "$PORTAL_REJECTED"
+    if [ "$blk" = 1 ] && command -v uci >/dev/null 2>&1; then
+        uci -q set wireless.@wifi-iface[0].macfilter='deny' 2>/dev/null || true
+        uci -q add_list wireless.@wifi-iface[0].maclist="$mac" 2>/dev/null || true
+        uci -q commit wireless 2>/dev/null || true
+    fi
+    log_event portal "Rejected guest $mac (block=$blk)"
+    printf '{"ok":1,"mac":%s,"blocked":%d}\n' "$(json_str "$mac")" "$blk"
+}
+
+m_portal_revoke() {
+    ensure_dirs
+    local mac admin_mac
+    inp '@.mac'; mac=$(lower "$V")
+    allowed "$mac" "$MAC_ERE" || { refuse 'Invalid MAC address'; return; }
+    admin_mac=$(lower "$(conf_get "$PORTAL_STATE" ADMIN_MAC)")
+    if [ -n "$admin_mac" ] && [ "$mac" = "$admin_mac" ]; then
+        refuse 'Cannot revoke exempted admin MAC address'; return
+    fi
+    if [ -r "$PORTAL_CONF" ]; then
+        awk -F'\t' -v m="$mac" '$1 != m { print }' "$PORTAL_CONF" > "$PORTAL_CONF.tmp.$$" && mv -f "$PORTAL_CONF.tmp.$$" "$PORTAL_CONF"
+    fi
+    apply_portal_nft >/dev/null 2>&1 || true
+    log_event portal "Revoked guest $mac"
+    printf '{"ok":1,"mac":%s}\n' "$(json_str "$mac")"
+}
+
+# ----------------------------------------------------------------- AI Chat (v2.1 diag + controlled write)
+m_ai_chat() {
+    ensure_dirs
+    local prompt ctx snap en url model key
+    inp '@.prompt'; prompt=$V
+    inp '@.context'; ctx=$V
+    inp '@.diag_snapshot'; snap=$V
+
+    en=$(conf_get "$AI_CONF" ENABLED)
+    url=$(conf_get "$AI_CONF" BASE_URL); [ -n "$url" ] || url='https://api.openai.com/v1'
+    model=$(conf_get "$AI_CONF" MODEL); [ -n "$model" ] || model='gpt-4o-mini'
+    key=$(conf_get "$AI_CONF" API_KEY)
+
+    [ "$en" = 1 ] && [ -n "$key" ] || {
+        refuse 'Cloud AI is not enabled or API key is not configured'; return
+    }
+    [ -n "$prompt" ] || { refuse 'Prompt cannot be empty'; return; }
+    [ "${#prompt}" -le 8192 ] || { refuse 'Prompt is too long'; return; }
+    command -v curl >/dev/null 2>&1 || { refuse 'curl is not installed'; return; }
+
+    if [ -z "$snap" ]; then
+        snap=$(m_diag_snapshot 2>/dev/null | head -c 4096)
+    fi
+
+    local sys_msg='You are Melon-Air Assistant, an embedded 5G/Wi-Fi router diagnostic helper for ZTE F50 running OpenWrt. Answer concisely in Chinese (unless asked otherwise) based on the live diagnostic snapshot.
+
+CONTROLLED WRITE POLICY:
+- You may ONLY propose safe configuration changes from this exact allowlist: clash_mode, clash_node, speedtest_run, wifi_channel, wifi_band, cellular_rat, cellular_bands, client_limit, client_bypass, clash_rule_add, cpu_profile, led_setting.
+- You are STRICTLY FORBIDDEN from proposing: switching to Android OS, reboot/poweroff, changing root or Wi-Fi passwords, revealing or modifying API keys/secrets, or deleting subscriptions/SMS.
+- wifi_band requires band (2g or 5g) and a compatible channel (or auto). cellular_bands replaces only the supplied families, e.g. bands "n78,n41" leaves LTE unchanged. Show these details to the user.
+- When proposing 1-3 safe changes, append a fenced block ```melonair-actions containing a JSON array of objects: [{"id":"act-1","title":"...","action":"<allowlisted>","params":{...},"before":"...","after":"...","impact":"..."}]. Every change requires explicit user confirmation.'
+
+    if [ -n "$snap" ]; then
+        sys_msg="$sys_msg
+
+Live diag_snapshot:
+$(printf '%s' "$snap" | head -c 4096)"
+    fi
+    if [ -n "$ctx" ]; then
+        sys_msg="$sys_msg
+
+Additional UI context:
+$(printf '%s' "$ctx" | head -c 2048)"
+    fi
+
+    local payload cfgf outf code rc=0
+    payload=$(printf '{"model":%s,"messages":[{"role":"system","content":%s},{"role":"user","content":%s}],"temperature":0.4}' \
+        "$(json_str "$model")" "$(json_str "$sys_msg")" "$(json_str "$prompt")")
+
+    cfgf="$RUN_DIR/ai.curl.$$"
+    outf="$RUN_DIR/ai.out.$$"
+    (
+        umask 077
+        printf 'silent\nshow-error\n' > "$cfgf"
+        printf 'header = "Authorization: Bearer %s"\n' "$key" >> "$cfgf"
+        printf 'header = "Content-Type: application/json"\n' >> "$cfgf"
+    )
+
+    code=$(printf '%s' "$payload" | curl --max-time 25 -K "$cfgf" -X POST --data-binary @- -o "$outf" -w '%{http_code}' "${url%/}/chat/completions" 2>/dev/null) || rc=$?
+    rm -f "$cfgf"
+
+    if [ "$rc" != 0 ] && [ ! -s "$outf" ]; then
+        rm -f "$outf"
+        refuse 'Cloud AI request failed' "HTTP ${code:-0}"
+        return
+    fi
+
+    local resp reply err_msg actions_raw actions_json clean_reply
+    resp=$(head -c 131072 "$outf" 2>/dev/null)
+    rm -f "$outf"
+
+    reply=$(printf '%s' "$resp" | jfilter '@.choices[0].message.content' 2>/dev/null)
+    if [ -n "$reply" ] && [ "$reply" != null ]; then
+        # Extract optional ```melonair-actions [...] ``` block
+        actions_raw=$(printf '%s\n' "$reply" | awk '
+            /^```melonair-actions/ { inblk=1; next }
+            /^```/ && inblk { inblk=0; exit }
+            inblk { print }
+        ')
+        actions_json='[]'
+        if [ -n "$actions_raw" ] && actions_json=$(json_valid_val "$actions_raw"); then
+            case $actions_json in '['*']') ;; *) actions_json='[]' ;; esac
+        else
+            actions_json='[]'
+        fi
+        clean_reply=$(printf '%s\n' "$reply" | awk '
+            /^```melonair-actions/ { inblk=1; next }
+            /^```/ && inblk { inblk=0; next }
+            !inblk { print }
+        ')
+        log_event ai "AI chat completed (model=$model)"
+        printf '{"ok":1,"reply":%s,"model":%s,"proposed_actions":%s}\n' \
+            "$(json_str "$clean_reply")" "$(json_str "$model")" "$actions_json"
+        return
+    fi
+
+    err_msg=$(printf '%s' "$resp" | jfilter '@.error.message' 2>/dev/null | head -n 1)
+    refuse 'Cloud AI returned an error' "${err_msg:-HTTP $code}"
+}
+
+# ----------------------------------------------------------------- rpcd entry
+do_list() {
+    cat <<'EOF'
+{
+	"sim_profiles": {"brief": "String"},
+	"sim_enable": {"id": "String"},
+	"sim_delete": {"id": "String"},
+	"sim_apn": {"id": "String", "apn": "String"},
+	"sim_save": {"id": "String", "alias": "String", "phone": "String", "plan": "String", "day": "String", "cap": "String", "warn": "String", "cut": "String", "mode": "String", "ttl": "String", "nr": "String", "lte": "String", "apn": "String"},
+	"clients_list": { },
+	"client_limit_set": { "mac": "String", "ip": "String", "limit_mbps": 0 },
+	"client_bypass_set": { "ip": "String", "bypass": 0 },
+	"mihomo_api": { "method": "String", "path": "String", "body": "String" },
+	"sub_list": { },
+	"sub_add": { "name": "String", "url": "String", "type": "String", "interval": "String", "user_agent": "String" },
+	"sub_refresh": { "id": "String" },
+	"sub_edit": { "id": "String", "name": "String", "url": "String", "interval": "String", "user_agent": "String" },
+	"sub_remove": { "id": "String" },
+	"sub_upload_yaml": { "name": "String", "content": "String" },
+	"ai_config_get": { },
+	"ai_config_set": { "enabled": "String", "base_url": "String", "model": "String", "api_key": "String", "clear_key": "String" },
+	"ai_chat": { "prompt": "String", "context": "String", "diag_snapshot": "String", "history": "String" },
+	"speedtest_run": { "mode": "String", "url": "String" },
+	"speedtest_status": { },
+	"diag_snapshot": { },
+	"event_log": { "type": "String", "msg": "String" },
+	"wifi_channel_scan": { "iface": "String", "radio": "String" },
+	"portal_status": { },
+	"portal_toggle": { "enabled": 0, "admin_mac": "String" },
+	"portal_submit": { "name": "String", "note": "String", "ip": "String", "mac": "String" },
+	"portal_check": { "ip": "String", "mac": "String" },
+	"portal_approve": { "mac": "String", "ip": "String", "name": "String", "limit_mbps": 0, "bypass": 0, "ttl_hours": 0 },
+	"portal_reject": { "mac": "String", "block": 0 },
+	"portal_revoke": { "mac": "String" }
+}
+EOF
+}
+
+case "${1:-}" in
+list)
+    do_list
+    ;;
+call)
+    case ${2:-} in
+        sub_list|sub_add|sub_refresh|sub_edit|sub_remove|sub_upload_yaml)
+            ensure_dirs
+            sub_helper="${0%/*}/../melon-air-sub"
+            [ -x "$sub_helper" ] && command -v ucode >/dev/null ||
+                { refuse '设备缺少 Clash 订阅管理组件'; exit 0; }
+            exec "$sub_helper" "$2" ;;
+        ai_chat)
+            ensure_dirs
+            agent_helper="${0%/*}/../melon-air-agent"
+            if [ -x "$agent_helper" ] && command -v ucode >/dev/null; then
+                exec "$agent_helper"
+            fi ;;
+    esac
+    INPUT=$(cat 2>/dev/null)
+    if input_too_large; then
+        refuse 'Request too large'
+        exit 0
+    fi
+    case ${2:-} in
+        sim_profiles|sim_enable|sim_delete|sim_apn|sim_save)
+            ensure_dirs
+            . "${0%/*}/../melon-air-sim"
+            if [ "$2" != sim_profiles ]; then
+                card_lock || { refuse '正在切换或保存档案'; exit 0; }
+            fi
+            card_rpc "$2" ;;
+        clients_list)      m_clients_list ;;
+        client_limit_set)  m_client_limit_set ;;
+        client_bypass_set) m_client_bypass_set ;;
+        mihomo_api)        m_mihomo_api ;;
+        ai_config_get)     m_ai_config_get ;;
+        ai_config_set)     m_ai_config_set ;;
+        ai_chat)           m_ai_chat ;;
+        speedtest_run)     m_speedtest_run ;;
+        speedtest_status)  m_speedtest_status ;;
+        diag_snapshot)     m_diag_snapshot ;;
+        event_log)         m_event_log ;;
+        wifi_channel_scan) m_wifi_channel_scan ;;
+        portal_status)     m_portal_status ;;
+        portal_toggle)     m_portal_toggle ;;
+        portal_submit)     m_portal_submit ;;
+        portal_check)      m_portal_check ;;
+        portal_approve)    m_portal_approve ;;
+        portal_reject)     m_portal_reject ;;
+        portal_revoke)     m_portal_revoke ;;
+        *)                 refuse 'No such method' ;;
+    esac
+    ;;
+sim-boot|sim-stop|sim-unmanage)
+    ensure_dirs
+    . "${0%/*}/../melon-air-sim"
+    if [ "$1" = sim-stop ]; then stop_profiles; exit $?; fi
+    card_lock || exit 1
+    if [ "$1" = sim-unmanage ]; then unmanaged; exit $?; fi
+    if ! boot_profiles; then
+        [ -s "$RUN_DIR/card-error" ] || write_line "$RUN_DIR/card-error" '无法安全启动分卡计量，请检查存储、账本归属和计量服务后重启。'
+        exit 1
+    fi
+    ;;
+restore)
+    ensure_dirs
+    [ -s "$QOS_CONF" ] && apply_qos_all >/dev/null 2>&1 || true
+    apply_bypass_all >/dev/null 2>&1 || true
+    [ -r "$PORTAL_STATE" ] && apply_portal_nft >/dev/null 2>&1 || true
+    ;;
+*)
+    echo "usage: $0 {list|call <method>|restore}" >&2
+    exit 2
+    ;;
+esac

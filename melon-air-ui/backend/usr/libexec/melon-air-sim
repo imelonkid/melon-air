@@ -1,0 +1,533 @@
+# Sourced by melonair. One removable SIM, swapped only with power off.
+# Native conf and ledger live together. Never merge ledgers or reassign a live counter.
+umask 077
+ROOT=${MELONAIR_SYSROOT:-}
+MODEM=$ROOT/usr/libexec/unisoc-modem
+TRAFFIC=$ROOT/opt/mu300/bin/mu300-traffic
+SERVICE=$ROOT/etc/init.d/mu300-traffic
+START_LINK=$ROOT/etc/rc.d/S96mu300-traffic
+INIT=$ROOT/etc/init.d/melon-air-sim
+CARDS=$CONF_DIR/cards
+READY=$RUN_DIR/card-ready
+# active pins the mount, never a second copy of the card identity.
+ACTIVE=$CARDS/active
+RESTORING=$CARDS/restoring
+LIVE=$ROOT/run/mu300/traffic
+WRITE_LOCK=$RUN_DIR/card-write
+STORE=$ROOT/etc/mu300/traffic
+for base in "$ROOT/mnt/mu300-disk" "$ROOT"; do
+    if [ -d "$base/.mu300" ]; then STORE=$base/.mu300/traffic; break; fi
+done
+ARCHIVE=$STORE.cards
+LOCKDIR=$ROOT/etc/unisoc-modem/lock-state.d
+
+valid_id() { allowed "$1" '[0-9a-f]{64}'; }
+card_id() {
+    local ic
+    ic=$(printf '%s' "$1" | tr 'a-f' 'A-F')
+    case "$ic" in *[!0-9F]*) ;; *[0-9]F) ic=${ic%F} ;; esac
+    allowed "$ic" '[0-9A-F]{18,22}' || return 1
+    printf '%s' "$ic" | sha256sum | cut -d' ' -f1
+}
+identify() {
+    # Do not trust sim.json (up to six hours old) to choose a ledger.
+    ICCID=$("$MODEM/at" -t 3 'AT+CCID' 2>/dev/null | tr -d '\r" ' | sed -n 's/^+CCID://p' | head -n1)
+    ID=$(card_id "$ICCID") && valid_id "$ID"
+}
+attr() { printf '%s\n' "$1" | jfilter "@.$2" 2>/dev/null; }
+write_line() { printf '%s\n' "$2" > "$1.tmp" && mv "$1.tmp" "$1"; }
+read_line() { if [ -f "$1" ]; then cat "$1"; fi; }
+# Link creation publishes the owner atomically. A killed RPC must not
+# permanently block the UI. Only the owner releases its link.
+card_unlock() {
+    [ "$(readlink "$WRITE_LOCK")" != "$$" ] || rm -f "$WRITE_LOCK"
+}
+card_lock() {
+    local pid
+    if ! ln -s "$$" "$WRITE_LOCK" 2>/dev/null; then
+        pid=$(readlink "$WRITE_LOCK") || return 1
+        allowed "$pid" '[1-9][0-9]*' || return 1
+        kill -0 "$pid" 2>/dev/null && return 1
+        # Serialize recovery of a stale link between concurrent RPCs.
+        mkdir "$WRITE_LOCK.reap" 2>/dev/null || return 1
+        if [ "$(readlink "$WRITE_LOCK")" = "$pid" ]; then rm -f "$WRITE_LOCK"; fi
+        rmdir "$WRITE_LOCK.reap"
+        ln -s "$$" "$WRITE_LOCK" 2>/dev/null || return 1
+    fi
+    trap 'release_counter; card_unlock' EXIT
+    trap 'exit 1' INT TERM HUP
+}
+running() {
+    local pid
+    pid=$(read_line "$LIVE/pid")
+    allowed "$pid" '[1-9][0-9]*' && kill -0 "$pid" 2>/dev/null
+}
+ready_for() {
+    [ -n "$1" ] && [ "$(read_line "$ACTIVE")" = "$STORE" ] &&
+        [ "$1" = "$(read_line "$READY")" ] && [ "$1" = "$(read_line "$STORE/.card")" ] &&
+        [ "$1" = "$(read_line "$LIVE/.card")" ] && running
+}
+clean_text() {
+    [ "$(printf '%s' "$1" | wc -c)" -le 96 ] &&
+        [ "$(printf '%s' "$1" | LC_ALL=C tr -cd '\001-\037\177' | wc -c)" -eq 0 ]
+}
+snapshot() {
+    local status raw
+    status=$(ubus call mu300dash status 2>/dev/null) || return 1
+    [ -z "$(attr "$status" cell.error)" ] || return 1
+    raw=$(attr "$status" cell.ident.iccid)
+    OBSERVED=$(card_id "$raw") || return 1
+    OP=$(attr "$status" cell.operator.name)
+    [ -n "$OP" ] || OP=$(attr "$status" cell.operator.plmn)
+    if [ -z "$OP" ]; then
+        OP=$(attr "$status" cell.operator)
+        case "$OP" in '{'*|null) OP='' ;; esac
+    fi
+    NUMBER=$(attr "$status" cell.msisdn)
+    allowed "$NUMBER" '\+?[0-9]{3,15}' || NUMBER=''
+}
+# Fields originate only from this private file or a matched modem observation.
+profile() {
+    local path=$CARDS/$1/meta
+    alias_name=$(conf_get "$path" alias)
+    phone=$(conf_get "$path" phone)
+    operator=$(conf_get "$path" operator)
+    plan=$(conf_get "$path" plan)
+    if [ "$1" = "$OBSERVED" ]; then
+        [ -n "$phone" ] || phone=$NUMBER
+        [ -z "$OP" ] || operator=$OP
+    fi
+}
+write_meta() {
+    clean_text "$alias_name" && clean_text "$operator" && clean_text "$plan" || return 1
+    [ -z "$phone" ] || allowed "$phone" '\+?[0-9]{3,15}' || return 1
+    mkdir -p "$CARDS/$1" &&
+        printf 'alias=%s\nphone=%s\noperator=%s\nplan=%s\n' "$alias_name" "$phone" "$operator" "$plan" > "$CARDS/$1/meta.tmp" &&
+        mv "$CARDS/$1/meta.tmp" "$CARDS/$1/meta"
+}
+meta_json() {
+    profile "$1"
+    printf '"id":"%s","alias":%s,"phone":%s,"operator":%s,"plan":%s' "$1" \
+        "$(json_str "$alias_name")" "$(json_str "$phone")" "$(json_str "$operator")" "$(json_str "$plan")"
+}
+archive_json() {
+    local id=$1 path=$ARCHIVE/$1/conf net=$CARDS/$1/network v pair key
+    printf '{'
+    meta_json "$id"
+    for pair in day:RESET_DAY:1 warn:WARN:90 cut:CUT:0 cap:CAP:0; do
+        key=${pair%:*}
+        v=$(conf_get "$path" "${key#*:}")
+        allowed "$v" '0|[1-9][0-9]{0,15}' || v=${pair##*:}
+        printf ',"%s":%s' "${pair%%:*}" "$v"
+    done
+    for key in apn ttl mode nr lte; do
+        v=$(conf_get "$net" "$key")
+        [ "$key" != ttl ] || v=${v:-0}
+        printf ',"%s":%s' "$key" "$(json_str "$v")"
+    done
+    v=$(read_line "$CARDS/$id/used")
+    allowed "$v" '[0-9]+' || v=null
+    printf ',"used":%s}' "$v"
+}
+profiles() {
+    local boot tag='' current pending=false enabled=false warning='' sep='' id dir
+    current=$(read_line "$READY")
+    if [ -s "$ACTIVE" ] || [ -s "$CARDS/enrolling" ]; then
+        enabled=true
+        if ! ready_for "$current"; then
+            current=''; pending=true
+            warning='SIM 卡或计量服务暂未就绪，已暂停配置。若持续未就绪，请检查插卡和 PIN 后重启。'
+        fi
+    fi
+    boot=$(read_line "$ROOT/proc/sys/kernel/random/boot_id")
+    [ "$enabled" != true ] || tag=$current
+    inp '@.brief'
+    if [ "$V" = 1 ]; then
+        printf '{"ok":1,"enabled":%s,"pending":%s,"boot_id":%s,"card_id":%s}\n' "$enabled" "$pending" "$(json_str "$boot")" "$(json_str "$tag")"
+        return
+    fi
+    snapshot || OBSERVED=''
+    if [ "$enabled" = false ]; then current=$OBSERVED
+    elif [ "$OBSERVED" != "$current" ]; then OBSERVED=''; fi
+    [ ! -f "$RUN_DIR/card-error" ] || warning=$(read_line "$RUN_DIR/card-error")
+    printf '{"ok":1,"enabled":%s,"pending":%s,"boot_id":%s,"warning":%s,"current":' "$enabled" "$pending" "$(json_str "$boot")" "$(json_str "$warning")"
+    if valid_id "$current"; then printf '{'; meta_json "$current"; printf '}'; else printf null; fi
+    OBSERVED=''  # Never enrich a historical card from the live modem.
+    printf ',"history":['
+    for dir in "$ARCHIVE"/*; do
+        id=${dir##*/}
+        [ -d "$dir" ] && valid_id "$id" && [ "$id" != "$current" ] || continue
+        printf '%s' "$sep"; archive_json "$id"; sep=,
+    done
+    printf ']}\n'
+}
+valid_apn() { allowed "$1" '[A-Za-z0-9.-]{0,100}'; }
+set_apn() {
+    local apn=$1 bind='' previous
+    valid_apn "$apn" || return 1
+    [ -z "$apn" ] || bind=$ICCID
+    [ "$(uci -q get network.wan.proto)" = mu300cell ] || return 1
+    previous=$(uci -q get network.wan.apn)
+    if [ "$previous" = "$apn" ] && [ "$(uci -q get network.wan.iccid)" = "$bind" ]; then return 0; fi
+    [ -z "$(uci -q changes network)" ] || return 1
+    # Do not print or pass the identifier as a command-line argument.
+    printf "set network.wan.apn='%s'\nset network.wan.iccid='%s'\ncommit network\n" "$apn" "$bind" |
+        uci -q batch >/dev/null || return 1
+    [ "$(uci -q get network.wan.apn)" = "$apn" ] && [ "$(uci -q get network.wan.iccid)" = "$bind" ] || return 1
+    ubus call network reload >/dev/null
+}
+write_network() {
+    local file=${2:-$CARDS/$1/network}
+    mkdir -p "${file%/*}" || return 1
+    printf 'apn=%s\nttl=%s\nmode=%s\nnr=%s\nlte=%s\n' "$apn" "$ttl" "$mode" "$nr" "$lte" > "$file.tmp" && mv "$file.tmp" "$file"
+}
+capture_network() {
+    local apn ttl mode nr lte
+    apn=$(uci -q get network.wan.apn)
+    ttl=$(conf_get "$ROOT/etc/mu300/ttl.conf" TTL)
+    mode=$(read_line "$LOCKDIR/mode")
+    nr=$(read_line "$LOCKDIR/nr")
+    lte=$(read_line "$LOCKDIR/lte")
+    case "$ttl" in ''|off) ttl=0 ;; esac
+    mode=${mode:-auto}
+    valid_apn "$apn" && write_network "$1" "$2"
+}
+bands_ok() {
+    local n caps
+    [ -n "$1" ] || return 0
+    allowed "$1" '[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*' || return 1
+    caps=$(attr "$2" "caps.$3")
+    for n in $(printf '%s' "$1" | tr ',' ' '); do
+        [ "$3:$n" != nr:6 ] || return 1  # No bit for n6 in the vendor encoder.
+        case ",$caps," in *",$n,"*) ;; *) return 1 ;; esac
+    done
+}
+# Reconcile edits made after partial restoration, without adopting fields
+# left behind by the previous SIM. The failure snapshot is on persistent disk.
+save_changes() {
+    local file=$CARDS/$1/network baseline=$CARDS/$1/incomplete now=$RUN_DIR/network-now
+    if [ ! -s "$RESTORING" ]; then capture_network "$1"; return; fi
+    [ "$(read_line "$RESTORING")" = "$1" ] && [ -s "$baseline" ] || return 0
+    capture_network "$1" "$now" || return 1
+    awk -F= 'FILENAME==ARGV[1]{old[$1]=$2;next}
+        FILENAME==ARGV[2]{desired[$1]=$2;next}
+        {print $1 "=" ($2==old[$1] ? desired[$1] : $2)}' "$baseline" "$file" "$now" > "$file.tmp" &&
+        mv "$file.tmp" "$file" && rm -f "$baseline"
+}
+canonical() {
+    printf '%s\n' "$1" | tr ',' '\n' | sort -nu | awk 'NF{printf "%s%s",sep,$1;sep=","}'
+}
+same_bands() {
+    local want have caps
+    want=$(canonical "$1")
+    have=$(canonical "$2")
+    [ "$want" = "$have" ] && return 0
+    # Clearing a mask on the F50 can report every encodable band.
+    [ -z "$want" ] || [ -z "$have" ] || return 1
+    caps=$(attr "$info" "caps.$3")
+    if [ "$3" = nr ]; then caps=$(printf '%s' "$caps" | tr ',' '\n' | grep -vx 6 | tr '\n' ','); fi
+    [ "$(canonical "$caps")" = "$want$have" ]
+}
+read_modem() {
+    info=$("$MODEM/lock" get fresh) || return 1
+    # The firmware can label an empty AT response "auto".
+    [ -n "$(attr "$info" mode.work)" ] && [ -n "$(attr "$info" mode.label)" ] &&
+        [ -n "$(attr "$info" nr.raw)" ] && [ -n "$(attr "$info" lte.raw)" ]
+}
+matches_modem() {
+    if [ "$1" = mode ]; then [ "$2" = "$(attr "$info" mode.label)" ]
+    else same_bands "$2" "$(attr "$info" "$1.locked")" "$1"; fi
+}
+# SFUN applies once. The firmware refreshes its cache in the background,
+# so retry only the read (never repeat a radio restart).
+verify_applied() {
+    local delay
+    for delay in 1 2 4; do
+        sleep "$delay"
+        if read_modem && matches_modem "$1" "$2"; then return 0; fi
+    done
+    return 1
+}
+restore_network() {
+    local file=$CARDS/$ID/network apn ttl mode nr lte info kind want have
+    apn=$(conf_get "$file" apn)
+    ttl=$(conf_get "$file" ttl)
+    mode=$(conf_get "$file" mode)
+    nr=$(conf_get "$file" nr)
+    lte=$(conf_get "$file" lte)
+    mode=${mode:-auto}
+    set_apn "$apn" || return 1
+    have=$(conf_get "$ROOT/etc/mu300/ttl.conf" TTL)
+    case "$have" in ''|off) have=0 ;; esac
+    if [ "${ttl:-0}" != "$have" ]; then
+        [ "${ttl:-0}" != 0 ] || ttl=off
+        "$MODEM/ttl" set "$ttl" | grep -q '"ok":1' || return 1
+    fi
+    read_modem || return 1
+    bands_ok "$nr" "$info" nr && bands_ok "$lte" "$info" lte || return 1
+    for kind in mode nr lte; do
+        want=$(conf_get "$file" "$kind")
+        [ "$kind" != mode ] || want=$mode
+        if ! matches_modem "$kind" "$want"; then
+            "$MODEM/lock" apply "$kind" "$want" >/dev/null || return 1
+            verify_applied "$kind" "$want" || return 1
+        fi
+        if [ "$(read_line "$LOCKDIR/$kind")" != "$want" ]; then
+            mkdir -p "$LOCKDIR" && write_line "$LOCKDIR/$kind" "$want" || return 1
+        fi
+    done
+}
+
+# Share the native writer's lock. A pre-existing RAM ledger of unknown
+# origin is evidence of an early writer. Never flush it into another card.
+release_counter() {
+    [ "$(read_line "$LIVE/lock/pid")" != "$$" ] || {
+        rm -f "$LIVE/lock/pid"
+        rmdir "$LIVE/lock"
+    }
+}
+claim_counter() {
+    mkdir -p "$LIVE" && mkdir "$LIVE/lock" 2>/dev/null || return 1
+    printf '%s\n' "$$" > "$LIVE/lock/pid" || return 1
+    if [ -s "$LIVE/ledger" ] && [ "$(read_line "$LIVE/.card")" != "$ID" ]; then
+        write_line "$RUN_DIR/card-error" '检测到归属未确认的内存账本，已停止切换。请关闭其他计量写入后重启。'
+        return 1
+    fi
+    ! running
+}
+
+# .card travels with the native directory. A restoring marker is durable
+# before the first rename, so a missing active directory is recoverable.
+select_store() {
+    local old used next=$ARCHIVE/$ID
+    [ "$(read_line "$ACTIVE")" = "$STORE" ] && [ -d "$ARCHIVE" ] || return 1
+    old=$(read_line "$STORE/.card")
+    if [ -d "$STORE" ]; then
+        valid_id "$old" && [ ! -e "$ARCHIVE/$old" ] || return 1
+        save_changes "$old" || return 1
+        if [ "$old" != "$ID" ]; then
+            used=$(MU300_SYSROOT="$RUN_DIR/offline" MU300_TRAFFIC_RUN="$RUN_DIR/offline" MU300_TRAFFIC_STORE="$STORE" \
+                "$TRAFFIC" json 2>/dev/null | jfilter '@.cycle.used')
+            write_line "$CARDS/$old/used" "$used" || return 1
+        fi
+    elif [ ! -s "$RESTORING" ]; then
+        return 1
+    fi
+    if [ "$old" != "$ID" ] && [ ! -d "$next" ]; then
+        # Only expose a new archive after its identity has been written.
+        mkdir -p "$ARCHIVE/.new" && write_line "$ARCHIVE/.new/.card" "$ID" &&
+            mv "$ARCHIVE/.new" "$next" || return 1
+    fi
+    if [ "$old" != "$ID" ]; then
+        [ "$(read_line "$next/.card")" = "$ID" ] || return 1
+    fi
+    write_line "$RESTORING" "$ID" || return 1
+    if [ "$old" != "$ID" ]; then
+        sync
+        if [ -n "$old" ]; then mv "$STORE" "$ARCHIVE/$old" || return 1; fi
+        [ ! -e "$STORE" ] && mv "$next" "$STORE" || return 1
+        sync
+    fi
+    [ "$(read_line "$STORE/.card")" = "$ID" ] || return 1
+    [ ! -s "$LIVE/ledger" ] || [ "$(read_line "$LIVE/.card")" = "$ID" ] || return 1
+    write_line "$LIVE/.card" "$ID"
+}
+
+# The native counter stays up at enrollment. The boot job takes over only
+# after the stock startup has been disabled. Recover an interrupted enrollment.
+finish_enrollment() {
+    [ "$(read_line "$CARDS/enrolling")" = "$STORE" ] || return 1
+    "$SERVICE" disable && "$MODEM/lock" apply auto_apply off >/dev/null &&
+        write_line "$ACTIVE" "$STORE" && rm -f "$CARDS/enrolling"
+}
+# Some F50 images install S96 only. rc.common "enabled" also checks K10.
+# Preserve the original link layout when returning ownership to the firmware.
+restore_startup() {
+    if [ "$(read_line "$CARDS/startup")" = start-only ]; then
+        [ "$(readlink "$START_LINK")" = ../init.d/mu300-traffic ] ||
+            ln -s ../init.d/mu300-traffic "$START_LINK"
+    else
+        "$SERVICE" enable
+    fi
+}
+enable_profiles() {
+    local bound configured previous startup=standard
+    [ ! -f "$ACTIVE" ] && [ ! -f "$CARDS/enrolling" ] && [ "$ID" = "$target" ] || return 1
+    snapshot && [ "$OBSERVED" = "$ID" ] || return 1
+    configured=$(uci -q get unisoc_modem.main.state_dir)
+    [ -z "$configured" ] || [ "$configured" = "$LOCKDIR" ] || return 1
+    [ -z "$(uci -q get network.wan.username)$(uci -q get network.wan.password)" ] || return 1
+    bound=$(uci -q get network.wan.iccid)
+    [ -z "$bound" ] || [ "$(card_id "$bound")" = "$ID" ] || return 1
+    [ -x "$TRAFFIC" ] && [ -x "$MODEM/lock" ] && [ -x "$MODEM/ttl" ] &&
+        running && [ ! -L "$STORE" ] || return 1
+    if ! "$SERVICE" enabled; then
+        [ "$(readlink "$START_LINK")" = ../init.d/mu300-traffic ] &&
+            [ ! -e "$ROOT/etc/rc.d/K10mu300-traffic" ] || return 1
+        startup=start-only
+    fi
+    previous=$(read_line "$STORE/.card")
+    if [ -e "$ARCHIVE/$ID" ] || { [ -n "$previous" ] && [ "$previous" != "$ID" ]; }; then
+        ERROR='存在其他卡的账本或同卡归档，请插回停用分卡管理时的卡再启用。'
+        return 1
+    fi
+    mkdir -p "$ARCHIVE" "$STORE" || return 1
+    profile "$ID"
+    plan=$(conf_get "$STORE/conf" PLAN)
+    write_meta "$ID" && capture_network "$ID" && write_line "$STORE/.card" "$ID" || return 1
+    write_line "$CARDS/startup" "$startup" || return 1
+    write_line "$CARDS/replay" "$(read_line "$LOCKDIR/auto_apply")" || return 1
+    set_apn "$(uci -q get network.wan.apn)" || return 1
+    "$INIT" enable && write_line "$CARDS/enrolling" "$STORE" || return 1
+    if finish_enrollment && write_line "$LIVE/.card" "$ID" && write_line "$READY" "$ID"; then
+        return 0
+    fi
+    unmanaged
+    return 1
+}
+
+unmanaged() {
+    local replay
+    [ -s "$ACTIVE" ] || [ -s "$CARDS/enrolling" ] || return 0
+    replay=$(read_line "$CARDS/replay")
+    restore_startup && "$MODEM/lock" apply auto_apply "${replay:-on}" >/dev/null &&
+        "$INIT" disable && rm -f "$ACTIVE" "$CARDS/enrolling" "$READY" "$RESTORING"
+}
+
+stop_profiles() {
+    [ -s "$ACTIVE" ] || return 0
+    rm -f "$READY" && "$SERVICE" stop
+}
+
+boot_profiles() {
+    local attempt=0 pause
+    if [ -s "$CARDS/enrolling" ]; then finish_enrollment || return 1; fi
+    [ -s "$ACTIVE" ] || return 0
+    rm -f "$RUN_DIR/card-error"
+    if ready_for "$(read_line "$READY")"; then return 0; fi
+    rm -f "$READY"
+    until identify; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 18 ]; then
+            write_line "$RUN_DIR/card-error" '未识别到 SIM 卡，未启动计量。请确认 PIN 已解锁，关机检查插卡后重新启动。'
+            return 1
+        fi
+        sleep 5
+    done
+    for pause in 1 1 2 3 4; do
+        running || break
+        sleep "$pause"
+    done
+    mkdir -p "$CARDS/$ID" || return 1
+    if [ ! -f "$CARDS/$ID/network" ]; then
+        printf 'apn=\nttl=0\nmode=auto\nnr=\nlte=\n' > "$CARDS/$ID/network.tmp" &&
+            mv "$CARDS/$ID/network.tmp" "$CARDS/$ID/network" || return 1
+    fi
+    snapshot || OBSERVED=''
+    profile "$ID"
+    if [ -z "$phone" ] && [ "$OBSERVED" != "$ID" ]; then
+        # The old six-hour identity cache can survive a cold swap.
+        phone=$("$MODEM/at" -t 3 'AT+CNUM' 2>/dev/null | awk -F '"' '/^\+CNUM:/ {
+            n=$4; gsub(/[ ()-]/,"",n)
+            if (n ~ /^[0-9]+$/ && $5 ~ /^ *, *145/) n="+" n
+            print n; exit
+        }')
+        allowed "$phone" '\+?[0-9]{3,15}' || phone=''
+    fi
+    write_meta "$ID" && claim_counter && select_store || return 1
+    release_counter || return 1
+    "$SERVICE" start || return 1
+    for pause in 1 1 2 3; do
+        running && break
+        sleep "$pause"
+    done
+    running || return 1
+    if restore_network; then
+        rm -f "$RESTORING" "$CARDS/$ID/incomplete" || return 1
+    else
+        capture_network "$ID" "$CARDS/$ID/incomplete" || return 1
+        write_line "$RUN_DIR/card-error" '流量账本已切换，网络设置未完全恢复。请核对 APN、TTL 和锁频。' || return 1
+    fi
+    write_line "$READY" "$ID" || return 1
+    card_unlock
+    # The freshly read number may arrive after registration. Never pair it with stale identity data.
+    for pause in 5 15 30; do
+        [ -n "$phone" ] && [ -n "$operator" ] && break
+        sleep "$pause"
+        if snapshot && [ "$OBSERVED" = "$ID" ]; then
+            card_lock || continue
+            ready_for "$ID" || return 0
+            profile "$ID"
+            write_meta "$ID" || return 1
+            card_unlock
+        fi
+    done
+    return 0
+}
+
+save_card() {
+    local target=$1 dir=$ARCHIVE/$1 key apn mode ttl nr lte day cap warn cut info
+    profile "$target"
+    inp '@.alias'; alias_name=$V
+    inp '@.phone'; phone=$V
+    inp '@.plan'; plan=$V
+    clean_text "$alias_name" && clean_text "$plan" || return 1
+    [ -z "$phone" ] || allowed "$phone" '\+?[0-9]{3,15}' || return 1
+    if [ "$target" = "$ID" ]; then
+        "$TRAFFIC" set plan "$plan" >/dev/null && write_meta "$target"
+        return
+    fi
+    inp '@.apn'; apn=$V; valid_apn "$apn" || return 1
+    inp '@.mode'; mode=$V; allowed "$mode" 'auto|auto152|sa|nsa|4g' || return 1
+    inp '@.ttl'; ttl=$V; allowed "$ttl" '0|[1-9][0-9]{0,2}' && [ "$ttl" -le 255 ] || return 1
+    inp '@.day'; day=$V; allowed "$day" '[1-9]|[12][0-9]|3[01]' || return 1
+    inp '@.warn'; warn=$V; allowed "$warn" '[1-9]|[1-9][0-9]|100' || return 1
+    inp '@.cut'; cut=$V; allowed "$cut" '0|1' || return 1
+    inp '@.cap'; cap=$V; allowed "$cap" '0|[1-9][0-9]{0,13}' && [ "$cap" -le 10737418240000 ] || return 1
+    inp '@.nr'; nr=$V
+    inp '@.lte'; lte=$V
+    if [ -n "$nr$lte" ]; then
+        info=$("$MODEM/lock" get cached) || return 1
+        if [ -z "$(attr "$info" caps.nr)" ]; then
+            ERROR='暂无频段能力缓存，请先刷新网络与频段后再保存。'
+            return 1
+        fi
+        bands_ok "$nr" "$info" nr && bands_ok "$lte" "$info" lte || return 1
+    fi
+    # Preserve native daily/yearly quota options and the entire offline ledger.
+    {
+        if [ -f "$dir/conf" ]; then awk '!/^(CAP|WARN|RESET_DAY|CUT|PLAN)=/' "$dir/conf" || return 1; fi
+        printf 'CAP=%s\nWARN=%s\nRESET_DAY=%s\nCUT=%s\nPLAN=%s\n' "$cap" "$warn" "$day" "$cut" "$plan"
+    } > "$dir/conf.tmp" && write_network "$target" && write_meta "$target" && mv "$dir/conf.tmp" "$dir/conf"
+}
+
+card_rpc() {
+    local op=$1 target
+    if [ "$op" = sim_profiles ]; then profiles; return; fi
+    inp '@.id'; target=$V
+    valid_id "$target" && identify || { refuse '无法确认 SIM 卡，请稍后重试'; return; }
+    if [ "$op" != sim_enable ]; then
+        ready_for "$ID" || { refuse '计量未就绪或 SIM 卡已变化，请关机后重新插卡'; return; }
+        if [ "$target" != "$ID" ] && [ "$target" != "$(read_line "$ARCHIVE/$target/.card")" ]; then
+            refuse '历史档案不存在'; return
+        fi
+    fi
+    case "$op" in
+        sim_enable) enable_profiles ;;
+        sim_save) save_card "$target" ;;
+        sim_delete)
+            [ "$target" != "$ID" ] && rm -r "$ARCHIVE/$target" &&
+                { [ ! -d "$CARDS/$target" ] || rm -r "$CARDS/$target"; } ;;
+        sim_apn)
+            inp '@.apn'
+            [ "$target" = "$ID" ] && set_apn "$V" && {
+                # Explicitly confirming the existing value after a failed
+                # restore is also an edit, even if only the binding changed.
+                if [ -s "$CARDS/$ID/incomplete" ]; then
+                    local net=$CARDS/$ID/network
+                    awk -v val="$V" '/^apn=/{ $0="apn=" val } {print}' "$net" > "$net.tmp" && mv "$net.tmp" "$net"
+                fi
+            } ;;
+    esac
+    if [ $? -eq 0 ]; then printf '{"ok":1}\n'; else refuse "${ERROR:-操作未完成，请核对卡片、计量服务和基带支持的频段}"; fi
+}

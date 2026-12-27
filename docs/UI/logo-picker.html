@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MELON AIR · Logo 备选方案挑选台 (8 款极简几何 SVG)</title>
+<style>
+  :root {
+    --page-bg: #F7F8FA;
+    --card-bg: #FFFFFF;
+    --card-soft: #F1F4F8;
+    --border: #E5E9F0;
+    --border-strong: #D2DAE4;
+    --ink: #0F172A;
+    --muted: #64748B;
+    --subtle: #94A3B8;
+    --accent: #10B981;
+    --accent-soft: rgba(16, 185, 129, 0.12);
+    --shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+  }
+  html.dark {
+    --page-bg: #161616;
+    --card-bg: #1C1C1C;
+    --card-soft: #242424;
+    --border: #2A2A2A;
+    --border-strong: #383838;
+    --ink: #ECECEC;
+    --muted: #A3A3A3;
+    --subtle: #737373;
+    --accent: #58A6FF;
+    --accent-soft: rgba(88, 166, 255, 0.14);
+    --shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", "SF Pro Text", sans-serif;
+    background: var(--page-bg);
+    color: var(--ink);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    transition: background 0.2s, color 0.2s;
+  }
+
+  .header {
+    position: sticky; top: 0; z-index: 100;
+    background: var(--card-bg);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 28px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  }
+  .header-l h1 { font-size: 16.5px; font-weight: 700; letter-spacing: 0.03em; }
+  .header-l p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .header-r { display: flex; align-items: center; gap: 10px; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7px 13px; border-radius: 8px;
+    border: 1px solid var(--border-strong); background: var(--card-bg);
+    color: var(--ink); font-size: 12.5px; font-weight: 600;
+    cursor: pointer; transition: all 0.14s; white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  html.dark .btn.primary { color: #0B192C; }
+
+  .wrap { max-width: 1480px; margin: 0 auto; padding: 24px 28px 48px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 18px;
+  }
+  @media (max-width: 1220px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    padding: 18px;
+    box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 14px;
+    transition: border-color 0.16s, transform 0.16s;
+  }
+  .card:hover { border-color: var(--accent); }
+
+  .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .num-tag {
+    font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+    padding: 2px 7px; border-radius: 99px;
+    background: var(--accent-soft); color: var(--accent);
+    flex-shrink: 0;
+  }
+  .title-cn { font-size: 14.5px; font-weight: 700; line-height: 1.25; }
+  .title-en { font-size: 11.5px; color: var(--subtle); font-weight: 600; margin-top: 2px; }
+  .concept { font-size: 12px; color: var(--muted); line-height: 1.5; min-height: 36px; }
+
+  /* Side-by-side Dark & Light Swatches */
+  .swatches {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .swatch {
+    border-radius: 11px;
+    padding: 16px 10px 12px;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    border: 1px solid transparent;
+  }
+  .swatch.s-dark {
+    background: #161616; color: #58A6FF;
+    border-color: #2A2A2A;
+  }
+  .swatch.s-light {
+    background: #F7F8FA; color: #10B981;
+    border-color: #E5E9F0;
+  }
+  .swatch-sizes {
+    display: flex; align-items: flex-end; justify-content: center; gap: 12px;
+  }
+  .swatch-lbl {
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em;
+    opacity: 0.72;
+  }
+  .s-dark .swatch-lbl { color: #A3A3A3; }
+  .s-light .swatch-lbl { color: #64748B; }
+
+  /* Real Topbar Lockup Preview */
+  .lockup-box {
+    border-radius: 10px;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    padding: 10px 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .lockup { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .lockup-ico { color: var(--accent); display: flex; align-items: center; flex-shrink: 0; }
+  .lockup-title { font-size: 14.5px; font-weight: 750; letter-spacing: 0.05em; line-height: 1.15; }
+  .lockup-sub { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+  .lockup-tag { font-size: 10px; color: var(--subtle); font-weight: 600; flex-shrink: 0; }
+
+  .card-foot { display: flex; gap: 8px; margin-top: auto; }
+  .card-foot .btn { flex: 1; }
+
+  #toast {
+    position: fixed; top: 72px; left: 50%; transform: translateX(-50%);
+    z-index: 500; pointer-events: none;
+    background: var(--card-bg); border: 1px solid var(--border-strong);
+    color: var(--ink); padding: 9px 16px; border-radius: 99px;
+    font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow);
+    opacity: 0; transition: opacity 0.18s;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <header class="header">
+    <div class="header-l">
+      <h1>MELON AIR · 极简几何 Logo 备选方案</h1>
+      <p>8 款高精度几何 SVG 标识（viewBox 36×36，64px / 32px 顶栏 / 16px Favicon 清晰可读），直接告诉我你中意的编号即可一键替换上线</p>
+    </div>
+    <div class="header-r">
+      <button class="btn" id="btn-theme" type="button">☀ 切换浅色模式</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="grid" id="logo-grid"></div>
+  </main>
+
+  <div id="toast"></div>
+
+<script>
+  const LOGOS = [
+    {
+      id: 1,
+      cn: '瓜纹信号波',
+      en: 'Melon Wave',
+      concept: '极简圆润瓜体轮廓，内部三条精准对称弧纹既是瓜纹又是向外辐射的 5G 信号波。',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <circle cx="18" cy="18" r="13.2" stroke="currentColor" stroke-width="2.2"/>
+  <path d="M18 4.8C23.2 9.4 23.2 26.6 18 31.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+  <path d="M18 4.8C12.8 9.4 12.8 26.6 18 31.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+  <path d="M9.6 12.6C14.4 15.6 21.6 15.6 26.4 12.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.55"/>
+  <circle cx="18" cy="18" r="2.2" fill="currentColor"/>
+</svg>`
+    },
+    {
+      id: 2,
+      cn: '极简瓜瓣弧',
+      en: 'Slice & Signal',
+      concept: '底部精准半圆瓜瓣几何切面，上方升起两道同心 5G/Wi-Fi 无线电弧与核心光点。',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <path d="M6.5 21H29.5A11.5 11.5 0 0 1 6.5 21Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M13.2 15.2A7 7 0 0 1 22.8 15.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M9.4 11.2A12.2 12.2 0 0 1 26.6 11.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.65"/>
+  <circle cx="18" cy="18" r="1.7" fill="currentColor"/>
+</svg>`
+    },
+    {
+      id: 3,
+      cn: '几何 M 气动翼',
+      en: 'Aero M',
+      concept: '建筑级锐利几何 M 字标，双翼气动折带构成轻盈速度感与科技辨识度。',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <path d="M6 27.5V10.5L18 20.5L30 10.5V27.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6 10.5L18 20.5L18 27.5L6 17.5V10.5Z" fill="currentColor" fill-opacity="0.22"/>
+  <path d="M18 8.2L22.2 11.7L18 15.2L13.8 11.7L18 8.2Z" fill="currentColor"/>
+</svg>`
+    },
+    {
+      id: 4,
+      cn: '随身路由光点',
+      en: 'Pocket F50',
+      concept: '超极简圆角口袋路由形态，内置右上信号弧与左下呼吸指示灯，直指 ZTE F50 硬件美学。',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <rect x="5.5" y="7" width="25" height="22" rx="6.5" stroke="currentColor" stroke-width="2.2"/>
+  <path d="M6 21.5H30" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.32"/>
+  <circle cx="11.5" cy="25.2" r="1.6" fill="currentColor"/>
+  <path d="M19.5 16.8A3.8 3.8 0 0 1 23.3 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <path d="M16 16.8A7.3 7.3 0 0 1 23.3 9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-opacity="0.55"/>
+  <circle cx="23.3" cy="16.8" r="1.5" fill="currentColor"/>
+</svg>`
+    },
+    {
+      id: 5,
+      cn: '瓜籽气流',
+      en: 'Seed Airfoil',
+      concept: '抽象气动水滴/瓜籽翼型轮廓，以斜向负空间气流切口分隔，16px 依然锐利醒目。',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <path d="M18 4.2C22.4 9 25.6 13.7 26.8 17.8L11.2 26.8C9.8 25.1 9 23 9 20.6C9 15.4 13.1 9.6 18 4.2Z" fill="currentColor"/>
+  <path d="M27 21.2C26.7 26.8 22.8 31.2 18 31.2C16.2 31.2 14.6 30.6 13.2 29.6L26.5 21.9C26.8 21.7 27 21.5 27 21.2Z" fill="currentColor" fill-opacity="0.45"/>
+</svg>`
+    },
+    {
+      id: 6,
+      cn: '双系统互链环',
+      en: 'Dual-Boot Ring',
+      concept: '双精密互锁几何圆环，象征 OpenWrt / Android 双系统槽位与 WireGuard 加密隧道。',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <path d="M19.8 12.2A7.5 7.5 0 1 0 15.8 25.3" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M16.2 23.8A7.5 7.5 0 1 0 20.2 10.7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-opacity="0.62"/>
+  <circle cx="13.5" cy="18" r="1.8" fill="currentColor"/>
+  <circle cx="22.5" cy="18" r="1.8" fill="currentColor"/>
+</svg>`
+    },
+    {
+      id: 7,
+      cn: '极简气流线',
+      en: 'Air Stream',
+      concept: '三条高张力贝塞尔气流丝带勾勒抽象 M 翼形，轻盈、高速、充满空气动力学美感。',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <path d="M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>
+  <path d="M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-opacity="0.58"/>
+  <path d="M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.35"/>
+</svg>`
+    },
+    {
+      id: 8,
+      cn: '六边瓜核网格',
+      en: 'Hex Melon Core',
+      concept: '精密正六边形叠加 120° 瓜囊切分线与中心核心节点，兼具瓜瓣切片与网络节点双关。',
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <path d="M18 4.2L30 11.1V24.9L18 31.8L6 24.9V11.1L18 4.2Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M18 4.2L30 11.1L18 18L6 11.1L18 4.2Z" fill="currentColor" fill-opacity="0.16"/>
+  <path d="M18 18V31.8M18 18L6 11.1M18 18L30 11.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="18" cy="18" r="2.5" fill="currentColor"/>
+</svg>`
+    }
+  ];
+
+  function sizedSvg(raw, px) {
+    return raw.replace('<svg ', `<svg width="${px}" height="${px}" `);
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  function copySvg(idx) {
+    const item = LOGOS[idx];
+    if (!item) return;
+    const text = item.svg.trim();
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+    showToast(`已复制 #${item.id} ${item.cn} (${item.en}) SVG 代码 ✓`);
+  }
+
+  function fallbackCopy(val) {
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+
+  function render() {
+    const grid = document.getElementById('logo-grid');
+    grid.innerHTML = LOGOS.map((item, idx) => `
+      <article class="card">
+        <div class="card-top">
+          <div>
+            <div class="title-cn">${item.cn}</div>
+            <div class="title-en">${item.en}</div>
+          </div>
+          <span class="num-tag">#0${item.id}</span>
+        </div>
+        <p class="concept">${item.concept}</p>
+
+        <div class="swatches">
+          <div class="swatch s-dark">
+            <div class="swatch-sizes">
+              ${sizedSvg(item.svg, 54)}
+              ${sizedSvg(item.svg, 16)}
+            </div>
+            <span class="swatch-lbl">Dark · #58A6FF</span>
+          </div>
+          <div class="swatch s-light">
+            <div class="swatch-sizes">
+              ${sizedSvg(item.svg, 54)}
+              ${sizedSvg(item.svg, 16)}
+            </div>
+            <span class="swatch-lbl">Light · #10B981</span>
+          </div>
+        </div>
+
+        <div class="lockup-box">
+          <div class="lockup">
+            <span class="lockup-ico">${sizedSvg(item.svg, 32)}</span>
+            <div>
+              <div class="lockup-title">MELON AIR</div>
+              <div class="lockup-sub">ZTE F50 · OpenWrt</div>
+            </div>
+          </div>
+          <span class="lockup-tag">顶栏预览</span>
+        </div>
+
+        <div class="card-foot">
+          <button class="btn" type="button" data-copy="${idx}">复制 SVG 代码</button>
+        </div>
+      </article>
+    `).join('');
+
+    grid.querySelectorAll('[data-copy]').forEach(btn => {
+      btn.addEventListener('click', () => copySvg(Number(btn.dataset.copy)));
+    });
+  }
+
+  document.getElementById('btn-theme').addEventListener('click', () => {
+    const isDark = document.documentElement.classList.toggle('dark');
+    document.getElementById('btn-theme').textContent = isDark ? '☀ 切换浅色模式' : '☾ 切换深色模式';
+  });
+
+  render();
+</script>
+</body>
+</html>

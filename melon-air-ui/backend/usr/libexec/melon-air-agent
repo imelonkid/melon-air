@@ -1,0 +1,455 @@
+#!/usr/bin/ucode
+// Melon-Air Skill-based Router AI Agent (OpenWrt ucode)
+// - Implements OpenAI-compatible Tool-Calling ReAct loop (up to 4 rounds).
+// - 12 strictly read-only, secret-redacted Skill tools across 6 domains:
+//   clients, clash, wifi, cellular, sms, system.
+// - Write actions are NEVER executed automatically; model calls propose_action
+//   to emit confirmation cards that require explicit admin click in the UI.
+
+import * as fs from 'fs';
+
+const AI_CONF = '/etc/melon-air/ai.conf';
+const EVENTS_LOG = '/tmp/melon-air-events.log';
+const MAX_ROUNDS = 4;
+let TMP_SEQ = 0;
+
+function reply(obj) {
+	print(sprintf('%J\n', obj));
+	exit(0);
+}
+
+function fail(msg, detail) {
+	let o = { ok: 0, error: msg };
+	if (detail) o.detail = detail;
+	reply(o);
+}
+
+function runCmd(argv, stdinStr) {
+	let base = sprintf('/tmp/melon-ag-%d-%d', time(), ++TMP_SEQ);
+	let outF = base + '.out';
+	let errF = base + '.err';
+	let inF = base + '.in';
+	let shArgs = [];
+	for (let a in argv) push(shArgs, "'" + replace(a + '', "'", "'\\''") + "'");
+	let cmd = join(' ', shArgs) + ' >' + outF + ' 2>' + errF;
+	if (stdinStr != null) {
+		fs.writefile(inF, stdinStr);
+		fs.chmod(inF, 0600);
+		cmd += ' <' + inF;
+	} else {
+		cmd += ' </dev/null';
+	}
+	let rc = system(cmd);
+	let out = fs.readfile(outF) ?? '';
+	let err = fs.readfile(errF) ?? '';
+	fs.unlink(outF);
+	fs.unlink(errF);
+	if (stdinStr != null) fs.unlink(inF);
+	return { rc, out, err };
+}
+
+function ubusCall(obj, method, params) {
+	let r = runCmd(['ubus', '-t', '10', 'call', obj, method, sprintf('%J', params ?? {})]);
+	if (r.rc != 0 || !length(trim(r.out))) return null;
+	try { return json(r.out); } catch (e) { return null; }
+}
+
+function readAiConf() {
+	let raw = fs.readfile(AI_CONF) ?? '';
+	let cfg = { enabled: 0, base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', api_key: '' };
+	for (let line in split(raw, "\n")) {
+		let m = match(trim(line), /^([A-Z_]+)=(.*)$/);
+		if (!m) continue;
+		if (m[1] == 'ENABLED') cfg.enabled = int(m[2]);
+		else if (m[1] == 'BASE_URL' && length(m[2])) cfg.base_url = m[2];
+		else if (m[1] == 'MODEL' && length(m[2])) cfg.model = m[2];
+		else if (m[1] == 'API_KEY') cfg.api_key = m[2];
+	}
+	return cfg;
+}
+
+// ============ 12 Read-Only Skill Tools (Zero Passwords / Keys / Tokens) ============
+function execTool(name, args, proposedActions) {
+	if (name == 'read_clients') {
+		let r = ubusCall('melonair', 'clients_list', {});
+		let clients = r?.clients ?? [];
+		let out = [];
+		for (let c in clients) {
+			push(out, {
+				name: c.name, iface: c.iface, ip: c.ip, mac: c.mac,
+				online: c.online, rx_bps: c.rx_bps, tx_bps: c.tx_bps,
+				limit_mbps: c.limit_mbps, clash_enabled: c.bypass ? 0 : 1
+			});
+		}
+		return {
+			summary: sprintf('获取到 %d 台终端设备', length(out)),
+			data: { policy: 'allowlist (新设备默认直连，需管理员开启 Clash)', count: length(out), clients: out }
+		};
+	}
+
+	if (name == 'read_portal_and_acl') {
+		let portal = ubusCall('melonair', 'portal_status', {}) ?? {};
+		let uci = ubusCall('uci', 'get', { config: 'wireless' })?.values ?? {};
+		let acl = { macfilter: 'off', maclist: [] };
+		for (let k in keys(uci)) {
+			let v = uci[k];
+			if (v && v['.type'] == 'wifi-iface' && v.mode == 'ap') {
+				acl.macfilter = v.macfilter || 'off';
+				acl.maclist = type(v.maclist) == 'array' ? v.maclist : [];
+				break;
+			}
+		}
+		return {
+			summary: sprintf('准入%s，待审批 %d，已放行 %d', portal.enabled ? '已开启' : '未开启', length(portal.pending ?? []), length(portal.approved ?? [])),
+			data: {
+				portal_enabled: !!portal.enabled,
+				pending: portal.pending ?? [],
+				approved: portal.approved ?? [],
+				mac_acl: acl
+			}
+		};
+	}
+
+	if (name == 'read_clash_proxies') {
+		let st = ubusCall('mu300vpn', 'status', { exit_ip: '0' })?.status ?? {};
+		if (!st.running) {
+			return { summary: 'Mihomo 核心当前未运行', data: { running: false, profile: st.profile?.name || null } };
+		}
+		let cfg = ubusCall('melonair', 'mihomo_api', { method: 'GET', path: '/configs', body: '' })?.data ?? {};
+		let px = ubusCall('melonair', 'mihomo_api', { method: 'GET', path: '/proxies', body: '' })?.data?.proxies ?? {};
+		let groups = [];
+		let nodeCount = 0;
+		for (let k in keys(px)) {
+			let p = px[k];
+			if (!p) continue;
+			if (type(p.all) == 'array' && k != 'GLOBAL') {
+				let sample = [];
+				for (let nm in p.all) {
+					let item = px[nm];
+					let hist = item?.history;
+					let d = (type(hist) == 'array' && length(hist) > 0) ? hist[length(hist) - 1].delay : null;
+					push(sample, { name: nm, type: item?.type || '', delay_ms: d });
+				}
+				push(groups, { name: k, type: p.type, now: p.now, count: length(p.all), nodes: slice(sample, 0, 40) });
+			} else if (p.type && p.type != 'Direct' && p.type != 'Reject' && p.type != 'Compatible' && p.type != 'Pass') {
+				nodeCount++;
+			}
+		}
+		return {
+			summary: sprintf('读取 %d 个策略组 · %d 个节点（模式：%s）', length(groups), nodeCount, cfg.mode || 'rule'),
+			data: { running: true, mode: cfg.mode || 'rule', profile: st.profile?.name || '', kill_switch: st.kill_switch, groups }
+		};
+	}
+
+	if (name == 'read_clash_rules') {
+		let r = ubusCall('melonair', 'mihomo_api', { method: 'GET', path: '/rules', body: '' })?.data ?? {};
+		let rules = type(r.rules) == 'array' ? slice(r.rules, 0, 60) : [];
+		return {
+			summary: sprintf('共 %d 条分流规则（已取前 %d 条）', r.total ?? length(rules), length(rules)),
+			data: { total: r.total ?? length(rules), rules }
+		};
+	}
+
+	if (name == 'read_clash_connections') {
+		let r = ubusCall('melonair', 'mihomo_api', { method: 'GET', path: '/connections', body: '' })?.data ?? {};
+		let conns = [];
+		for (let c in slice(r.connections ?? [], 0, 30)) {
+			push(conns, {
+				src: c.metadata?.sourceIP,
+				host: (c.metadata?.host || c.metadata?.destinationIP || '') + ':' + (c.metadata?.destinationPort || ''),
+				rule: (c.rule || '') + (c.rulePayload ? '(' + c.rulePayload + ')' : ''),
+				chain: c.chains,
+				dl: c.download, ul: c.upload
+			});
+		}
+		return {
+			summary: sprintf('当前 %d 条活跃代理连接', length(conns)),
+			data: { downloadTotal: r.downloadTotal || 0, uploadTotal: r.uploadTotal || 0, connections: conns }
+		};
+	}
+
+	if (name == 'read_clash_subs') {
+		let m = ubusCall('melonair', 'sub_list', {})?.subscriptions ?? [];
+		let profs = ubusCall('mu300vpn', 'profiles', {})?.profiles ?? [];
+		return {
+			summary: sprintf('已配置 %d 份订阅 · %d 个可用配置', length(m), length(profs)),
+			data: { subscriptions: m, profiles: profs }
+		};
+	}
+
+	if (name == 'read_wifi_config') {
+		let uci = ubusCall('uci', 'get', { config: 'wireless' })?.values ?? {};
+		let out = { radios: [], aps: [] };
+		for (let k in keys(uci)) {
+			let v = uci[k];
+			if (!v) continue;
+			if (v['.type'] == 'wifi-device') {
+				push(out.radios, { section: k, band: v.band, channel: v.channel, htmode: v.htmode, country: v.country, disabled: v.disabled || '0' });
+			} else if (v['.type'] == 'wifi-iface') {
+				// NEVER include v.key (Wi-Fi password)!
+				push(out.aps, { section: k, ssid: v.ssid, encryption: v.encryption, hidden: v.hidden || '0', macfilter: v.macfilter || 'off', disabled: v.disabled || '0' });
+			}
+		}
+		return {
+			summary: sprintf('读取热点配置（SSID：%s）', out.aps[0]?.ssid || '--'),
+			data: out
+		};
+	}
+
+	if (name == 'scan_wifi_channels') {
+		let r = ubusCall('melonair', 'wifi_channel_scan', {}) ?? {};
+		return {
+			summary: sprintf('扫频完成，推荐信道 %s', r.recommended_channel || '--'),
+			data: r
+		};
+	}
+
+	if (name == 'read_cellular_rf') {
+		let sig = ubusCall('mu300dash', 'signal', {}) ?? {};
+		let lock = ubusCall('mu300dash', 'lock_get', {}) ?? {};
+		return {
+			summary: sprintf('射频 %s · 频段 %s · RSRP %s dBm', sig.sig_src || '--', sig.sig?.band || '--', sig.sig?.rsrp ?? '--'),
+			data: { signal: sig, lock }
+		};
+	}
+
+	if (name == 'read_traffic_and_sim') {
+		let tr = ubusCall('mu300dash', 'traffic_get', {}) ?? {};
+		let ttl = ubusCall('mu300dash', 'ttl_get', {}) ?? {};
+		let st = ubusCall('mu300dash', 'status', {})?.info ?? {};
+		return {
+			summary: '已读取流量配额、APN 与 TTL 状态',
+			data: { traffic: tr, ttl, wan: st.wan }
+		};
+	}
+
+	if (name == 'read_sms_recent') {
+		let list = ubusCall('mu300dash', 'sms_list', {})?.messages ?? [];
+		let fwd = ubusCall('mu300dash', 'forward_get', {}) ?? {};
+		let recent = [];
+		for (let m in slice(list, 0, 10)) {
+			push(recent, { id: m.id, peer: m.peer || m.sender || m.num, dir: m.dir, time: m.time, preview: m.preview || m.text });
+		}
+		return {
+			summary: sprintf('读取最近 %d 条短信与推送开关', length(recent)),
+			data: { total: length(list), recent, forward_enabled: !!fwd.enabled, forward_channel: fwd.channel || '' }
+		};
+	}
+
+	if (name == 'read_system_status') {
+		let st = ubusCall('mu300dash', 'status', {})?.info ?? {};
+		let cpu = ubusCall('mu300dash', 'cpu_get', {}) ?? {};
+		let tcp = ubusCall('mu300dash', 'tcp_get', {}) ?? {};
+		let led = ubusCall('mu300dash', 'led_get', {}) ?? {};
+		return {
+			summary: sprintf('系统运行 %ds · 可用内存 %d MB', st.uptime || 0, int((st.mem?.avail_kb || 0) / 1024)),
+			data: {
+				model: st.model, fw: st.fw, kernel: st.kernel, uptime: st.uptime,
+				temps: st.temps, mem: st.mem, storage: st.storage, usblink: st.usblink,
+				cpu_profile: cpu.profile || cpu.current, tcp_cc: tcp.current, led_timeout: led.timeout
+			}
+		};
+	}
+
+	if (name == 'read_logs_and_events') {
+		let evRaw = fs.readfile(EVENTS_LOG) ?? '';
+		let evLines = split(trim(evRaw), "\n");
+		let recentEv = length(evLines) > 30 ? slice(evLines, length(evLines) - 30) : evLines;
+		let vpnLog = ubusCall('mu300vpn', 'logs', { engine: 'mihomo', lines: '30' })?.log ?? '';
+		// Redact any secrets/URLs in logs
+		vpnLog = replace(vpnLog, /https?:\/\/[^[:space:]]+/g, '[URL]');
+		vpnLog = replace(vpnLog, /[A-Za-z0-9_-]{24,}/g, '•••');
+		return {
+			summary: sprintf('读取 %d 条事件埋点与 Mihomo 日志', length(recentEv)),
+			data: { events: recentEv, mihomo_logs: vpnLog }
+		};
+	}
+
+	if (name == 'propose_action') {
+		const ALLOW = {
+			clash_mode: 1, clash_node: 1, speedtest_run: 1, wifi_channel: 1, wifi_band: 1,
+			cellular_rat: 1, cellular_bands: 1, client_limit: 1, client_bypass: 1,
+			cpu_profile: 1, led_setting: 1, tcp_bbr: 1
+		};
+		let act = args?.action || '';
+		if (!ALLOW[act]) {
+			return { summary: '拒绝高危操作提议：' + act, data: { ok: false, error: '该操作不在安全白名单内，严禁提议执行' } };
+		}
+		push(proposedActions, {
+			id: sprintf('act-%d-%d', time(), length(proposedActions) + 1),
+			action: act,
+			title: args?.title || act,
+			params: args?.params ?? {},
+			before: args?.before || '当前值',
+			after: args?.after || '目标值',
+			impact: args?.impact || '需管理员确认后才会生效'
+		});
+		return { summary: '已生成待确认变更卡片：' + (args?.title || act), data: { ok: true, queued: true } };
+	}
+
+	return { summary: '未知工具 ' + name, data: { error: 'Unknown tool' } };
+}
+
+const TOOLS_SPEC = [
+	{ type: 'function', function: { name: 'read_clients', description: '获取当前所有接入设备的详细列表（设备名、接口、IP、MAC、实时速率、QoS 限速、是否开启 Clash 代理）', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_portal_and_acl', description: '获取 Wi-Fi 扫码准入审批状态、待审批队列、已放行访客与 MAC 黑白名单', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_clash_proxies', description: '获取 Clash/Mihomo 运行状态、代理模式、全部策略组、当前选中节点与节点延迟列表', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_clash_rules', description: '获取当前生效的 Clash 分流规则总数与前 60 条规则', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_clash_connections', description: '获取当前局域网设备的活跃 Clash 代理连接（来源 IP、目标域名、命中规则、所走节点、流量）', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_clash_subs', description: '获取已导入的机场订阅列表（名称、节点数、流量余量、到期日，不含链接密钥）', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_wifi_config', description: '获取无线热点当前配置（频段、SSID、加密方式、信道、国家码、隐藏状态，不含密码）', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'scan_wifi_channels', description: '扫描周边 Wi-Fi 邻区干扰并返回推荐的最空闲信道', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_cellular_rf', description: '获取 5G/4G 蜂窝射频实时信号（制式、频段、RSRP、SINR、PCI）、邻区基站与当前锁频状态', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_traffic_and_sim', description: '获取蜂窝流量配额、已用/剩余流量、APN 与 TTL 伪装配置', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_sms_recent', description: '获取最近 10 条短信摘要与远程推送开关状态（不含 Webhook 密钥）', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_system_status', description: '获取路由器硬件型号、固件、温度、内存、存储、USB 速率、CPU 温控档位、TCP BBR 与 LED 设置', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: { name: 'read_logs_and_events', description: '获取系统事件埋点日志与最近 30 行脱敏 Mihomo 运行日志', parameters: { type: 'object', properties: {} } } },
+	{ type: 'function', function: {
+		name: 'propose_action',
+		description: '向管理员提议一项安全的配置修改（不会自动执行，前端会渲染二次确认卡片）。仅允许：clash_mode(mode), clash_node(group,name), speedtest_run(mode), wifi_channel(channel), wifi_band(band), cellular_rat(mode), cellular_bands(nr,lte), client_limit(mac,ip,limit_mbps 单设备带宽限速Mbps), client_bypass(ip,bypass 0=开启Clash/1=关闭Clash直连), cpu_profile(profile), led_setting(key,value), tcp_bbr(value)。严禁提议改密码、重启、切 Android、删订阅/短信。',
+		parameters: {
+			type: 'object',
+			properties: {
+				action: { type: 'string' },
+				title: { type: 'string' },
+				params: { type: 'object' },
+				before: { type: 'string' },
+				after: { type: 'string' },
+				impact: { type: 'string' }
+			},
+			required: ['action', 'title', 'params', 'before', 'after']
+		}
+	} }
+];
+
+function callLlm(cfg, messages) {
+	let ep = replace(cfg.base_url, /\/+$/, '') + '/chat/completions';
+	let payload = {
+		model: cfg.model,
+		messages,
+		tools: TOOLS_SPEC,
+		tool_choice: 'auto',
+		temperature: 0.2
+	};
+	let base = sprintf('/tmp/melon-llm-%d-%d', time(), ++TMP_SEQ);
+	let cfgF = base + '.curl';
+	let bodyF = base + '.json';
+	let outF = base + '.out';
+	fs.writefile(cfgF, sprintf('silent\nshow-error\nheader = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n',
+		replace(cfg.api_key, '"', '\\"')));
+	fs.chmod(cfgF, 0600);
+	fs.writefile(bodyF, sprintf('%J', payload));
+	fs.chmod(bodyF, 0600);
+
+	let r = runCmd(['curl', '--max-time', '45', '-K', cfgF, '-X', 'POST', '--data-binary', '@' + bodyF, '-o', outF, '-w', '%{http_code}', ep]);
+	let respRaw = fs.readfile(outF) ?? '';
+	fs.unlink(cfgF);
+	fs.unlink(bodyF);
+	fs.unlink(outF);
+
+	let code = int(trim(r.out));
+	if (code < 200 || code >= 300) {
+		let errMsg = '';
+		try { errMsg = json(respRaw)?.error?.message || ''; } catch (e) {}
+		return { ok: false, error: sprintf('云端 AI 返回 HTTP %d%s', code || 0, errMsg ? '：' + errMsg : '') };
+	}
+	let j = null;
+	try { j = json(respRaw); } catch (e) {}
+	let msg = j?.choices?.[0]?.message;
+	if (!msg) return { ok: false, error: 'AI 返回格式异常' };
+	return { ok: true, message: msg };
+}
+
+// ============ Main ============
+let rawIn = fs.stdin.read('all') ?? '';
+let inp = {};
+try { inp = json(rawIn) ?? {}; } catch (e) { fail('Invalid JSON input'); }
+
+let prompt = trim(inp.prompt || '');
+if (!length(prompt)) fail('请输入问题');
+
+let cfg = readAiConf();
+if (!cfg.enabled || !length(cfg.api_key)) {
+	fail('云端 AI 尚未启用或未配置 API Key，请前往「系统与原生 LuCI」配置');
+}
+
+const SYS_PROMPT =
+	'你是 Melon Air（ZTE F50 OpenWrt 5G 随身软路由）的智能运维助手。\n' +
+	'工作纪律：\n' +
+	'1. 遇到任何涉及设备列表、Clash 节点/规则/连接/订阅、Wi-Fi 配置/信道、5G 射频/流量、短信或系统日志的问题，**必须先调用对应的 read_* 只读工具获取实时精确数据**，绝不猜测或编造。\n' +
+	'2. 回答使用清晰简洁的中文 Markdown（善用加粗、列表与行内代码），直接给结论与依据。\n' +
+	'3. 当前路由器的 Clash 代理策略为「默认关闭（新接入设备直连），仅管理员开启的设备走 Clash」（client_bypass 中 bypass=0 表示开启 Clash，bypass=1 表示关闭 Clash 直连；client_limit 的 limit_mbps 是单设备带宽限速 Mbps，不是限制设备数量）。\n' +
+	'4. 指引用户在 Web 界面操作时，必须使用 Melon Air 准确的中文菜单路径（不要猜测或使用底层 UCI 字段名）：\n' +
+	'   - 「概览首页」：实时网速、信号/流量概览、一键测网速、Wi-Fi/蜂窝快捷开关\n' +
+	'   - 「短信与远程推送」→「短信收件箱」/「远程推送与日志」\n' +
+	'   - 「Clash 代理中心」→「节点与代理流量」（测速/排序/选节点）/「路由规则与连接」/「机场订阅导入」/「分流白名单与日志」（按设备开启 Clash、Kill Switch、Mihomo 日志）\n' +
+	'   - 「移动网络」→「SIM 卡管理」（APN/卡槽档案）/「套餐与流量」（流量配额/TTL 伪装）/「网络与频段」（5G SA/NSA/LTE 制式与频段锁定）/「邻区基站扫描」\n' +
+	'   - 「无线 · 终端 · USB」→「无线热点设置」（SSID/密码/隐藏/频段/信道扫描）/「终端限速与黑白名单」（接入设备列表、单设备限速、开启 Clash、MAC 黑白名单、Wi-Fi 扫码准入审批 Portal；注意 USB 网卡设备不受无线 MAC 过滤与 Portal 约束，无需加入无线白名单）/「USB 协议与 Vine 组网」\n' +
+	'   - 「系统与原生 LuCI」：CPU 温控档位、TCP BBR、指示灯设置、云端 AI API 配置、管理员密码修改（含原生 LuCI 入口）、系统重启\n' +
+	'   - 手机端底部导航为「概览 / 短信 / Clash / 网络 / 更多」（其中「网络」内含「访客审批」与「已连接设备」，复杂配置统一在电脑端操作）\n' +
+	'5. 若用户明确希望修改某项无风险配置，调用 propose_action 工具生成确认卡片，由管理员人工确认执行；绝不提议高危操作（改密码、重启、切 Android、删订阅/短信）。';
+
+let messages = [{ role: 'system', content: SYS_PROMPT }];
+if (type(inp.context) == 'string' && length(trim(inp.context)) > 0) {
+	push(messages, { role: 'system', content: '前端附带概览快照：' + substr(inp.context, 0, 1200) });
+}
+if (type(inp.history) == 'string' && length(trim(inp.history)) > 0) {
+	try {
+		let hist = json(inp.history);
+		if (type(hist) == 'array') {
+			let tail = length(hist) > 6 ? slice(hist, length(hist) - 6) : hist;
+			for (let h in tail) {
+				if ((h.role == 'user' || h.role == 'assistant') && type(h.content) == 'string') {
+					push(messages, { role: h.role, content: substr(h.content, 0, 1200) });
+				}
+			}
+		}
+	} catch (e) {}
+}
+push(messages, { role: 'user', content: prompt });
+
+let toolTrace = [];
+let proposedActions = [];
+let finalReply = '';
+
+for (let round = 0; round < MAX_ROUNDS; round++) {
+	let llm = callLlm(cfg, messages);
+	if (!llm.ok) fail(llm.error);
+	let msg = llm.message;
+	let tcs = type(msg.tool_calls) == 'array' ? msg.tool_calls : [];
+
+	if (!length(tcs)) {
+		finalReply = trim(msg.content || '');
+		break;
+	}
+
+	// Append assistant tool_calls turn
+	push(messages, { role: 'assistant', content: msg.content ?? '', tool_calls: tcs });
+
+	for (let tc in tcs) {
+		let fnName = tc?.function?.name || '';
+		let fnArgs = {};
+		try { fnArgs = json(tc?.function?.arguments || '{}') ?? {}; } catch (e) {}
+		let res = execTool(fnName, fnArgs, proposedActions);
+		push(toolTrace, { tool: fnName, summary: res.summary });
+		push(messages, {
+			role: 'tool',
+			tool_call_id: tc.id || ('call_' + round),
+			name: fnName,
+			content: substr(sprintf('%J', res.data), 0, 12000)
+		});
+	}
+}
+
+if (!length(finalReply)) {
+	// One final summary turn without tools if model used all rounds on tool calls
+	let llm = callLlm(cfg, messages);
+	if (llm.ok) finalReply = trim(llm.message?.content || '');
+}
+
+reply({
+	ok: 1,
+	reply: finalReply || '已完成查询。',
+	tool_calls: toolTrace,
+	proposed_actions: proposedActions
+});

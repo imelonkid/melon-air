@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Melon Air · ZTE F50 OpenWrt UI 产品与交互设计方案</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cstyle%3Epath%7Bstroke:%2310B981%7D@media(prefers-color-scheme:dark)%7Bpath%7Bstroke:%2358A6FF%7D%7D%3C/style%3E%3Cpath d='M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5' stroke-width='2.7' stroke-linecap='round'/%3E%3Cpath d='M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5' stroke-width='2.1' stroke-linecap='round' stroke-opacity='0.58'/%3E%3Cpath d='M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5' stroke-width='1.8' stroke-linecap='round' stroke-opacity='0.35'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --sidebar: #fafbfc;
+    --surface-soft: #f8fafc;
+    --line: #eceff3;
+    --line-strong: #dde3ea;
+    --ink: #111827;
+    --ink-2: #374151;
+    --muted: #6b7280;
+    --subtle: #9ca3af;
+    --brand: #10b981;
+    --brand-dark: #059669;
+    --brand-soft: #ecfdf5;
+    --pill-green-bg: #ecfdf5;
+    --pill-green-fg: #059669;
+    --pill-blue-bg: #eff6ff;
+    --pill-blue-fg: #2563eb;
+    --pill-amber-bg: #fffbeb;
+    --pill-amber-fg: #d97706;
+    --pill-red-bg: #fef2f2;
+    --pill-red-fg: #dc2626;
+    --pill-gray-bg: #f3f4f6;
+    --pill-gray-fg: #4b5563;
+    --shadow-float: 0 12px 32px rgba(15, 23, 42, 0.08);
+  }
+
+  html.dark {
+    --bg: #161616;
+    --surface: #1C1C1C;
+    --sidebar: #1C1C1C;
+    --surface-soft: #242424;
+    --line: #2A2A2A;
+    --line-strong: #383838;
+    --ink: #ECECEC;
+    --ink-2: #D4D4D4;
+    --muted: #A3A3A3;
+    --subtle: #737373;
+    --brand: #58A6FF;
+    --brand-dark: #79C0FF;
+    --brand-soft: rgba(88, 166, 255, 0.14);
+    --pill-green-bg: rgba(16, 185, 129, 0.15);
+    --pill-green-fg: #34d399;
+    --pill-blue-bg: rgba(88, 166, 255, 0.14);
+    --pill-blue-fg: #79C0FF;
+    --pill-amber-bg: rgba(251, 191, 36, 0.14);
+    --pill-amber-fg: #fbbf24;
+    --pill-red-bg: rgba(248, 113, 113, 0.14);
+    --pill-red-fg: #f87171;
+    --pill-gray-bg: rgba(163, 163, 163, 0.14);
+    --pill-gray-fg: #D4D4D4;
+    --shadow-float: 0 18px 46px rgba(0, 0, 0, 0.56);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", "SF Pro Text", "Helvetica Neue", sans-serif;
+    line-height: 1.65;
+    display: flex;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+  .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+  code {
+    font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: 0.88em;
+    background: var(--surface-soft);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 6px;
+    color: var(--ink);
+  }
+
+  /* Sidebar TOC */
+  .toc {
+    width: 260px;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    background: var(--sidebar);
+    border-right: 1px solid var(--line);
+    padding: 28px 20px 24px;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    overflow-y: auto;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 20px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .brand-name { font-size: 16px; font-weight: 700; letter-spacing: 0.05em; }
+  .brand-tag {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--brand-dark);
+    background: var(--brand-soft);
+    padding: 2px 8px;
+    border-radius: 99px;
+  }
+  html.dark .brand-tag { color: var(--brand); }
+  .toc-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--subtle);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 8px 10px 6px;
+  }
+  .toc a {
+    display: block;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+    text-decoration: none;
+    transition: background 0.15s, color 0.15s;
+  }
+  .toc a:hover { background: var(--surface-soft); color: var(--brand-dark); }
+  html.dark .toc a:hover { color: var(--brand); }
+  .toc-foot {
+    margin-top: auto;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .theme-btn {
+    width: 100%;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .theme-btn:hover { border-color: var(--brand); color: var(--brand-dark); }
+
+  /* Main Document */
+  .doc {
+    flex: 1;
+    max-width: 1020px;
+    padding: 44px 56px 96px;
+    min-width: 0;
+  }
+
+  .doc-header {
+    padding-bottom: 28px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 36px;
+  }
+  .doc-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--pill-green-fg);
+    background: var(--pill-green-bg);
+    padding: 4px 12px;
+    border-radius: 99px;
+    margin-bottom: 14px;
+  }
+  .doc-kicker::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin-bottom: 12px; }
+  .doc-lead { font-size: 15px; color: var(--muted); max-width: 780px; }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px dashed var(--line);
+  }
+  .meta-item span { display: block; font-size: 11.5px; color: var(--subtle); margin-bottom: 3px; }
+  .meta-item strong { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+
+  section {
+    padding: 36px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  section:last-of-type { border-bottom: none; }
+  h2 {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .sec-num {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--pill-green-fg);
+    background: var(--pill-green-bg);
+    padding: 2px 9px;
+    border-radius: 99px;
+  }
+  h3 { font-size: 15.5px; font-weight: 650; margin: 24px 0 10px; color: var(--ink); }
+  p { font-size: 14px; color: var(--ink-2); margin-bottom: 12px; }
+  ul { padding-left: 20px; margin-bottom: 14px; }
+  li { font-size: 14px; color: var(--ink-2); margin-bottom: 6px; }
+  li strong { color: var(--ink); }
+
+  /* Pills */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.green { background: var(--pill-green-bg); color: var(--pill-green-fg); }
+  .pill.blue  { background: var(--pill-blue-bg);  color: var(--pill-blue-fg); }
+  .pill.amber { background: var(--pill-amber-bg); color: var(--pill-amber-fg); }
+  .pill.red   { background: var(--pill-red-bg);   color: var(--pill-red-fg); }
+  .pill.gray  { background: var(--pill-gray-bg);  color: var(--pill-gray-fg); }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; margin: 16px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th {
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line-strong);
+    white-space: nowrap;
+  }
+  td {
+    padding: 12px;
+    border-bottom: 1px dashed var(--line);
+    vertical-align: top;
+    color: var(--ink-2);
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Borderless 2x2 Grid */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 28px 44px;
+    margin: 18px 0;
+  }
+  .quad {
+    border-top: 1px solid var(--line-strong);
+    padding-top: 14px;
+  }
+  .quad-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .quad-title { font-size: 14.5px; font-weight: 650; }
+  .quad p, .quad li { font-size: 13.5px; }
+
+  /* Visual IA Tree & Step Flowchart */
+  .ia-tree {
+    background: var(--surface-soft);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 18px 20px;
+    margin: 16px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ia-root {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line-strong);
+  }
+  .ia-root-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+  .ia-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 720px) { .ia-grid { grid-template-columns: 1fr; } }
+  .ia-node {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .ia-node-hd {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .ia-idx {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: var(--brand-soft);
+    color: var(--brand-dark);
+  }
+  html.dark .ia-idx { color: var(--brand); }
+  .ia-node p { font-size: 12.5px; color: var(--muted); line-height: 1.5; margin: 0; }
+  .ia-foot {
+    background: var(--surface);
+    border: 1px dashed var(--line-strong);
+    border-radius: 10px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+
+  .flow-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 16px 0;
+  }
+  .flow-step {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+    background: var(--surface-soft);
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    padding: 12px 14px;
+  }
+  .flow-num {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--brand-soft);
+    color: var(--brand-dark);
+    font-size: 12px;
+    font-weight: 750;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 1px;
+  }
+  html.dark .flow-num { color: var(--brand); }
+  .flow-title { font-size: 13.5px; font-weight: 650; color: var(--ink); margin-bottom: 3px; }
+  .flow-desc { font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+  .flow-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+  .flow-tag {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 99px;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    color: var(--ink-2);
+  }
+
+  /* Callout */
+  .callout {
+    border-left: 3px solid var(--brand);
+    background: var(--surface-soft);
+    padding: 14px 18px;
+    border-radius: 0 10px 10px 0;
+    margin: 16px 0;
+    font-size: 13.5px;
+    color: var(--ink-2);
+  }
+  .callout strong { color: var(--ink); }
+
+  /* Interactive Demo Strip for Notifications */
+  .demo-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 16px 0 8px;
+    padding: 16px;
+    background: var(--surface-soft);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    align-items: center;
+  }
+  .demo-bar span.lbl { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-right: 6px; }
+  .btn {
+    padding: 7px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--line-strong);
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .btn:hover { border-color: var(--brand); color: var(--brand-dark); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  html.dark .btn.primary { color: #0B192C; }
+
+  /* Live Toast & Event Banner */
+  #toast-host {
+    position: fixed;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .toast-pill {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 18px;
+    border-radius: 99px;
+    background: var(--bg);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-float);
+    font-size: 13px;
+    font-weight: 500;
+    animation: slideIn 0.2s ease-out;
+  }
+  #banner-host {
+    position: fixed;
+    top: 20px;
+    right: 24px;
+    z-index: 9998;
+    width: min(360px, calc(100vw - 32px));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .event-banner {
+    background: var(--bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    padding: 14px 16px;
+    box-shadow: var(--shadow-float);
+    animation: slideIn 0.22s ease-out;
+  }
+  .event-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 13px; font-weight: 700; }
+  .event-msg { font-size: 12.5px; color: var(--muted); line-height: 1.5; margin-bottom: 10px; }
+  .event-foot { display: flex; justify-content: space-between; align-items: center; }
+  .otp-chip {
+    font-family: "SF Mono", ui-monospace, monospace;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--pill-green-fg);
+    background: var(--pill-green-bg);
+    padding: 2px 10px;
+    border-radius: 6px;
+    letter-spacing: 0.06em;
+  }
+  @keyframes slideIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+
+  /* UI Mockup Figures & Lightbox */
+  .mockup-fig {
+    margin: 20px 0 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--surface-soft);
+    cursor: zoom-in;
+    transition: border-color 0.18s, transform 0.18s;
+  }
+  .mockup-fig:hover { border-color: var(--brand); }
+  .mockup-fig img { display: block; width: 100%; height: auto; }
+  .mockup-fig figcaption {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    font-size: 12px;
+    color: var(--muted);
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .mockup-fig figcaption span.zoom-hint { color: var(--brand-dark); font-weight: 600; }
+  html.dark .mockup-fig figcaption span.zoom-hint { color: var(--brand); }
+  #lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    background: rgba(10, 15, 14, 0.86);
+    backdrop-filter: blur(6px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+    cursor: zoom-out;
+  }
+  #lightbox.open { display: flex; }
+  #lightbox img {
+    max-width: 96vw;
+    max-height: 92vh;
+    border-radius: 10px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  }
+
+  /* Responsive */
+  @media (max-width: 960px) {
+    body { flex-direction: column; }
+    .toc { position: static; width: 100%; height: auto; border-right: none; border-bottom: 1px solid var(--line); padding: 18px 20px; }
+    .toc-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+    .toc-label, .toc-foot { display: none; }
+    .doc { padding: 28px 20px 64px; }
+    .meta-grid { grid-template-columns: 1fr 1fr; }
+    .grid-2 { grid-template-columns: 1fr; gap: 20px; }
+  }
+</style>
+</head>
+<body>
+
+  <!-- Left Sticky TOC -->
+  <aside class="toc">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 36 36" fill="none" style="color:var(--brand);flex-shrink:0">
+        <path d="M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>
+        <path d="M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-opacity="0.58"/>
+        <path d="M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.35"/>
+      </svg>
+      <span class="brand-name">MELON AIR</span>
+      <span class="brand-tag">设计方案</span>
+    </div>
+
+    <div class="toc-label">方案目录</div>
+    <nav class="toc-nav">
+      <a href="#sec-1">1. 设计理念与双端架构</a>
+      <a href="#sec-2">2. 信息架构 (IA)</a>
+      <a href="#sec-3">3. 概览首页（波形+4环仪表+拓扑）</a>
+      <a href="#sec-4">4. 短信查询与远程推送</a>
+      <a href="#sec-5">5. Clash (Mihomo) 代理中心</a>
+      <a href="#sec-6">6. AI 助手专题分析</a>
+      <a href="#sec-7">7. 三级通知样式体系</a>
+      <a href="#sec-8">8. 基础必备功能全景</a>
+      <a href="#sec-9">9. 手机端页面与操作范围</a>
+      <a href="#sec-10">10. v2.1 进阶交互与管控方案</a>
+    </nav>
+
+    <div class="toc-foot">
+      <button class="theme-btn" id="toggle-theme">☾ 切换深色 / 浅色阅读</button>
+      <div style="font-size:11.5px;color:var(--subtle)">melon-air/docs/UI · v2.1</div>
+    </div>
+  </aside>
+
+  <!-- Main Spec Content -->
+  <main class="doc">
+    <header class="doc-header">
+      <span class="doc-kicker">桌面端完整管理 · 手机端日常操作</span>
+      <h1>Melon Air · ZTE F50 OpenWrt UI 产品与交互设计方案</h1>
+      <p class="doc-lead">
+        Melon Air 是 ZTE F50 的 OpenWrt 管理界面。在手机上查看设备状态、收取验证码、审批访客和管理已连接设备，在电脑上完成网络、短信转发、Clash 和系统配置。
+      </p>
+
+      <div class="meta-grid num">
+        <div class="meta-item"><span>目标硬件</span><strong>ZTE F50 · Unisoc T760</strong></div>
+        <div class="meta-item"><span>资源约束</span><strong>1.47 GB RAM · 32.4 GB 存储</strong></div>
+        <div class="meta-item"><span>底层基座</span><strong>mu300-linux · OpenWrt 25.12</strong></div>
+        <div class="meta-item"><span>手机端设计</span><strong>5 个入口 · 9 个界面</strong></div>
+      </div>
+    </header>
+
+    <!-- 1. 设计理念与双端架构 -->
+    <section id="sec-1">
+      <h2><span class="sec-num">01</span>设计理念与双端自适应架构（桌面端 + 手机端）</h2>
+      <p>
+        <strong>手机端</strong>采用 iOS 风格的分组列表。常用开关就地操作，设备详情和审批各占一页。<a href="#sec-9">第 9 节</a>定义手机端的功能范围。<strong>桌面端</strong>沿用完整的管理工作区，第 2 至 8 节和第 10 节描述桌面端能力及公共服务。
+      </p>
+
+      <h3>桌面端视觉规范</h3>
+      <ul>
+        <li><strong>去卡片框、去重阴影</strong>：主画布纯白 <code>#FFFFFF</code>、侧边栏冷灰白 <code>#FAFBFC</code>，仅靠 <code>1px</code> 极细分割线与呼吸留白划分功能区块。</li>
+        <li><strong>95% 黑白灰 + 语义点缀</strong>：色彩只出现在 <strong>微饱和状态圆点胶囊</strong>（如 <span class="pill green">5G SA 已连接</span> <span class="pill blue">Mihomo 分流中</span> <span class="pill amber">USB 480 Mbps</span>）与每区唯一的甜瓜绿主按钮（<code>#10B981</code>）。</li>
+        <li><strong>等宽数字对齐</strong>：所有网速、信号 dBm、延迟 ms、流量 GB、验证码强制 <code>tabular-nums</code>，实时刷新不抖动。</li>
+      </ul>
+
+      <h3>双端响应式断点转换</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>视口断点</th><th>导航形态</th><th>主画布布局</th><th>高频交互适配</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>桌面端</strong><br><code class="num">≥ 1101px</code></td>
+              <td>左侧导航，顶部提供全局搜索和诊断入口</td>
+              <td>顶栏轻量化遥测 + 十字 <code>1px</code> 无框 <code>2×2</code> 四象限总览；短信/Clash 采用左右双栏</td>
+              <td>支持 <code>⌘K</code> 全局命令与 AI 诊断；悬停显式快捷操作</td>
+            </tr>
+            <tr>
+              <td><strong>平板端</strong><br><code class="num">861–1100px</code></td>
+              <td>保留左侧导航，缩窄侧栏</td>
+              <td>双列区域改为单列，保留完整配置功能</td>
+              <td>自适应触控间距</td>
+            </tr>
+            <tr>
+              <td><strong>手机端</strong><br><code class="num">≤ 860px</code></td>
+              <td><strong>底部固定 5 项极简 Tab Bar</strong>（概览 / 短信 / Clash / 网络 / 更多），自动适配 iOS 底部安全区</td>
+              <td>大标题与单列分组，详情使用居中标题和左上角返回键</td>
+              <td>仅可进入下一级的行显示箭头。状态以文字呈现，开关使用滑块，危险操作须确认。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>桌面端交互与设备状态</h3>
+      <p>本节约定优先于早期效果图。手机端沿用原有导航，不增加管理表单。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>入口</th><th>显示与操作</th></tr></thead>
+        <tbody>
+          <tr><td>系统与原生 LuCI · 账户与安全</td><td>固定 root，校验原密码和两次新密码。保存成功后退出当前会话。管理员密码同时用于 LuCI 和 SSH。生成的管理员密码为 16 位，热点密码为 12 位，两者都含大小写字母、数字和标点。生成后需主动保存。</td></tr>
+          <tr><td>短信收件箱</td><td>打开列表不标已读。主动打开会话后读取正文，移除固件记录头，保留换行与正文内分隔线。收发方向、未读数、预览、验证码和账单解析使用同一份规范化数据。</td></tr>
+          <tr><td>移动网络 · SIM 卡管理</td><td>当前卡展示运营商、脱敏号码、备注、套餐及本期用量。确认启用分卡管理时保留当前配置和账本。关机换卡后校验 ICCID，历史卡按档案恢复，新卡独立建档。历史记录可编辑或确认删除，不可直接应用到其他卡。识别失败时明确提示，禁止套用上一张卡的设置。</td></tr>
+          <tr><td>分卡启动与异常恢复</td><td>先确认卡片和账本归属，再启动计量。切换中断可在下次开机继续。计量服务未就绪时隐藏旧用量，暂停修改及 AI 锁频操作，就绪后重新读取。发现无归属内存账本或重装导入冲突时停止切换并提示，保留原账本。</td></tr>
+          <tr><td>网络恢复提示</td><td>基带回读不完整时提示核对网络，独立保留已启动的计量。恢复失败后手动修正的设置在下次启动时优先保留。卸载后重新启用时应先插回停用时的卡。</td></tr>
+          <tr><td>套餐与流量 · 网络与频段</td><td>新卡默认不限量，每月 1 日重置、90% 告警、超额不断网。APN 和制式自动，全频段，TTL 关闭。锁频选项取自基带能力。Wi-Fi、国家码、USB、Clash、管理员密码由设备管理。</td></tr>
+          <tr><td>无线热点</td><td>区分已保存的选择、实际运行信道和扫描建议。保留已有配置，新建时优先自动。按地区、频宽和干扰筛选非 DFS 信道，无有效扫描不推荐。采用仅填入表单，保存后才应用。F50 自动选频重启及异常恢复需经真机验收。</td></tr>
+        </tbody>
+      </table></div>
+      <h3 id="f50-sim-verification">F50 分卡管理真机验收</h3>
+      <p>2026-12-27 · 版本 <code>5e2feac</code>。保留原卡 A，确认 USB 管理通道正常后执行整机重启。全程未手动保存流量或重启计量服务。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>场景</th><th>结果</th><th>实测记录或待验收条件</th></tr></thead>
+        <tbody>
+          <tr><td>管理与网络恢复</td><td>通过</td><td>启动标识已变化。监测开始约 27 秒后，USB NCM 上的 SSH 和管理页均可访问。蜂窝网络已连接，Wi-Fi 热点已启用，国家码 CN，信道 36。</td></tr>
+          <tr><td>单卡重启</td><td>通过</td><td>实卡 ICCID 与当前档案、内存及磁盘账本归属一致。卡片资料、网络配置、账期和套餐阈值保持不变。分卡初始化成功，仅有一个计量进程。</td></tr>
+          <tr><td>流量续计</td><td>通过</td><td>开机第 7 秒，蜂窝网卡收发均为 0，账本已恢复到重启前读数加 276,536 字节。第 189 至 249 秒新增 18,469,229 字节，分别核对上下行计数，误差均为 0 字节。</td></tr>
+          <tr><td>关机换新卡 A → B</td><td><strong>待验证</strong></td><td>仅有一张 SIM 卡。待插入新卡 B 后，确认按默认配置独立建档，号码、网络设置及流量账本与 A 隔离。</td></tr>
+          <tr><td>关机换回原卡 B → A</td><td><strong>待验证</strong></td><td>确认自动恢复 A 的号码、网络配置、套餐和原账本，继续累计 A 的用量，B 的档案及用量独立保留。</td></tr>
+        </tbody>
+      </table></div>
+      <h3>手机端设计稿</h3>
+      <p>三组设计稿采用示例数据。状态栏和机身边框仅用于预览，实际页面由系统提供安全区。</p>
+      <figure class="mockup-fig" onclick="openLightbox('assets/07-mobile-home.png')">
+        <img src="assets/07-mobile-home.png" alt="概览、短信收件箱与网络" loading="lazy" />
+        <figcaption><span>图 07 · 概览、短信收件箱与网络</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+      <figure class="mockup-fig" onclick="openLightbox('assets/08-mobile-guests.png')">
+        <img src="assets/08-mobile-guests.png" alt="访客审批、已连接设备与设备详情" loading="lazy" />
+        <figcaption><span>图 08 · 访客审批、已连接设备与设备详情</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+      <figure class="mockup-fig" onclick="openLightbox('assets/09-mobile-other.png')">
+        <img src="assets/09-mobile-other.png" alt="Clash、更多与短信详情" loading="lazy" />
+        <figcaption><span>图 09 · Clash、更多与短信详情</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+    </section>
+
+    <!-- 2. 信息架构 -->
+    <section id="sec-2">
+      <h2><span class="sec-num">02</span>信息架构（IA）全景</h2>
+      <p>导航层级严格克制，按高频度组织；针对 F50 硬件特性做减法，彻底隐藏无电池、无双物理卡槽等冗余项。</p>
+      <div class="ia-tree">
+        <div class="ia-root">
+          <div class="ia-root-title">
+            <svg width="22" height="22" viewBox="0 0 36 36" fill="none" style="color:var(--brand)">
+              <path d="M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>
+              <path d="M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-opacity="0.58"/>
+              <path d="M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.35"/>
+            </svg>
+            <span>MELON AIR (ZTE F50)</span>
+          </div>
+          <span class="pill blue">6 大功能域 + 沉底系统维护</span>
+        </div>
+        <div class="ia-grid">
+          <div class="ia-node">
+            <div class="ia-node-hd"><span class="ia-idx num">01</span>概览首页 (Overview)</div>
+            <p>通栏波形拓扑 · 4 环系统资源仪表（CPU / 内存 / 存储 / 信号）· 无线开关与二维码 · 终端表 · 验证码与一键测速磁贴</p>
+          </div>
+          <div class="ia-node">
+            <div class="ia-node-hd"><span class="ia-idx num">02</span>短信与远程推送 (SMS &amp; Push)</div>
+            <p>本地 PDU 双栏聊天收件箱 · 验证码自动提取与一键复制 · 运营商快捷指令 · Webhook 转发与未接来电提醒</p>
+          </div>
+          <div class="ia-node">
+            <div class="ia-node-hd"><span class="ia-idx num">03</span>Clash 代理中心 (Mihomo)</div>
+            <p>代理流量波形 · 模式秒切 · 策略组国旗节点与并发测速 · 路由规则与活跃连接 · 机场订阅导入 · 友好空状态引导</p>
+          </div>
+          <div class="ia-node">
+            <div class="ia-node-hd"><span class="ia-idx num">04</span>移动网络 (Mobile Network)</div>
+            <p>SIM 卡管理 · 套餐与流量 · 网络与频段 · 邻区基站扫描</p>
+          </div>
+          <div class="ia-node">
+            <div class="ia-node-hd"><span class="ia-idx num">05</span>无线 · 终端 · USB (Wi-Fi &amp; USB)</div>
+            <p>5G / 2.4G 单频切换 · 密码生成/复制与扫频选信道 · 单设备限速与 MAC 黑白名单 · 扫码准入审批 · USB 协议与 Vine WG</p>
+          </div>
+          <div class="ia-node">
+            <div class="ia-node-hd"><span class="ia-idx num">06</span>⌘K 全局命令与 AI Copilot</div>
+            <p>全站快捷键直达 · 全链路诊断快照感知 · <code>?</code> 科普浮层联动推荐 · 严格白名单受控写入（强制人工二次确认）</p>
+          </div>
+        </div>
+        <div class="ia-foot">
+          <span><strong>[沉底固定入口]</strong> 切回原厂 Android (Slot A)</span>
+          <span>系统设置（CPU 温控 / LED / TCP BBR / AI API 配置） · 直达原生 LuCI <code>/cgi-bin/luci</code></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 概览首页 -->
+    <section id="sec-3">
+      <h2><span class="sec-num">03</span>概览首页：图形化 3 行高密度极简总控台</h2>
+      <p>打破纯文字四象限信息过少的局限，在保持纯白极简呼吸感的前提下，将<strong>实时速率波形与网络拓扑</strong>、<strong>CPU / 内存 / 存储 / 5G 信号 4 环仪表盘</strong>、<strong>无线开关（含扫码连 Wi-Fi 二维码）</strong>、<strong>终端实时速率表</strong>以及<strong>最新验证码 + Clash/WireGuard/AI 快捷磁贴</strong>完整呈现在首页第一屏：</p>
+
+      <figure class="mockup-fig" onclick="openLightbox('assets/01-overview.jpg')">
+        <img src="assets/01-overview.jpg" alt="Melon Air 升级版概览首页 UI 设计图" />
+        <figcaption><span>图 01 · 升级版概览首页（通栏速率波形与三段拓扑 · 4 环系统资源仪表 · 无线开关与二维码 · 终端表 · 验证码与 2×3 快捷功能磁贴）</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+
+      <div class="grid-2">
+        <div class="quad">
+          <div class="quad-hd"><span class="quad-title">Row 1 · 通栏速率波形与三段拓扑</span><span class="pill green">实时动态</span></div>
+          <ul>
+            <li>左侧 65%：实时上下行速率（<code>↓ 318.4 / ↑ 64.2 Mbps</code>）+ 纯色实时速率曲线</li>
+            <li>右侧 35%：极简三段拓扑 <code>5G SA n78 → Melon Air F50 → 4 台设备</code> + 剩余流量与在线时长</li>
+          </ul>
+        </div>
+
+        <div class="quad">
+          <div class="quad-hd"><span class="quad-title">Row 2 · 无线开关 & 4 环系统资源仪表</span><span class="pill blue">一目了然</span></div>
+          <ul>
+            <li>左侧：5G 蜂窝开关、单频 5GHz 热点开关（<strong>附扫码连 Wi-Fi 二维码</strong>）、USB 共享速率状态</li>
+            <li>右侧：4 个极简圆环进度表——<strong>CPU 负载</strong>、<strong>内存使用（612 MB / 1.47 GB）</strong>、<strong>32.4 GB 存储</strong>、<strong>5G 信号 dBm</strong></li>
+          </ul>
+        </div>
+
+        <div class="quad">
+          <div class="quad-hd"><span class="quad-title">Row 3 左 · 已连接终端实时列表</span><span class="pill gray">4 台在线</span></div>
+          <ul>
+            <li>直出设备名称、接入方式（USB / 5GHz）、IP 地址、实时下载速率</li>
+            <li>清晰标示绕过 Clash 直连的设备（如车载主机 <code>Bypass · Direct</code>）</li>
+          </ul>
+        </div>
+
+        <div class="quad">
+          <div class="quad-hd"><span class="quad-title">Row 3 右 · 最新验证码条 & 2×3 快捷磁贴</span><span class="pill green">一键直达</span></div>
+          <ul>
+            <li>顶部薄荷胶囊条：直接显示最新验证码 <code>849201</code> + <code>[复制]</code> 按钮 + <code>• Bark 已开启</code></li>
+            <li>下方 2×3 快捷磁贴：<strong>Clash (Mihomo) 节点延迟</strong> · <strong>Vine WireGuard</strong> · <strong>锁频段</strong> · <strong>短信转发</strong> · <strong>✦ AI 诊断</strong> · <strong>切回 Android</strong></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 短信查询与远程推送 -->
+    <section id="sec-4">
+      <h2><span class="sec-num">04</span>短信查询与远程推送体系</h2>
+      <p>直接对接底层 <code>mu300-smsd</code>（每 30 秒 PDU 同步，支持中文 UCS-2、长短信自动拼接、落盘后清 SIM 防丢信）与 <code>mu300-sms-forward</code>。</p>
+
+      <figure class="mockup-fig" onclick="openLightbox('assets/02-sms-push.jpg')">
+        <img src="assets/02-sms-push.jpg" alt="Melon Air 短信收件箱与远程推送 UI 设计图" loading="lazy" />
+        <figcaption><span>图 02 · 短信与远程推送（左侧聊天收件箱 + 验证码一键复制，右侧 Bark/飞书/企微/TG 预设与投递日志）</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+
+      <div class="grid-2">
+        <div class="quad">
+          <div class="quad-hd"><span class="quad-title">本地聊天式收件箱</span><span class="pill gray">双向收发</span></div>
+          <ul>
+            <li><strong>桌面端本机号码</strong>显示在会话列表搜索框上方，与收发对象区分。只使用固件返回的 <code>cell.msisdn</code>，未读到有效号码时隐藏整行。</li>
+            <li><strong>搜索与筛选</strong>：关键词/号码搜索，快速筛选 <code>全部</code> / <code>未读</code> / <code>含验证码</code>。</li>
+            <li><strong>验证码提取胶囊</strong>：会话列表自动打标，气泡内直接嵌入 <code>[复制 849201]</code> 按钮。</li>
+            <li><strong>运营商快捷指令</strong>：输入框上方提供 <code>CXLL 查流量</code>、<code>CXYE 查余额</code>、<code>USSD *101#</code> 一键填入发送。</li>
+            <li><strong>安全删除与水位</strong>：实时展示 SIM 卡槽位占用（如 <code>1 / 50</code>），删除明确区分「仅本地 / 本地+SIM」。</li>
+          </ul>
+        </div>
+
+        <div class="quad">
+          <div class="quad-hd"><span class="quad-title">双通道远程查看方案</span><span class="pill green">零公网暴露</span></div>
+          <ul>
+            <li><strong>被动实时推送（开箱即用）</strong>：一键配置 <strong>Bark (iOS) / 飞书 / 企业微信 / 钉钉 / Telegram / Server酱 / PushPlus / 自定义 Webhook</strong>。</li>
+            <li><strong>安全与可靠性</strong>：Webhook 地址与密钥按 <code>0600</code> 脱敏存储前端零回显；支持 <code>errcode=0</code> / <code>code=0</code> 响应校验、失败退避重试、投递日志与「发送测试通知」。</li>
+            <li>仅在设备支持<strong>来电同步提醒</strong>时显示此开关。不支持的固件仍可编辑短信转发，保存时省略来电字段。</li>
+            <li><strong>主动双向直连</strong>：通过 <strong>Vine WireGuard</strong> 异地访问 F50 内网 IP，直接看全部历史短信与远程发信。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Clash (Mihomo) 代理中心 -->
+    <section id="sec-5">
+      <h2><span class="sec-num">05</span>Clash (Mihomo) 核心代理中心</h2>
+      <p>原生融合 <code>mu300vpn</code> 底层服务控制与 <strong>Mihomo External Controller API</strong>，日常 95% 的切节点、测速、看订阅余量操作直接在极简风格内完成（同时保留一键跳转完整 Metacubexd / Yacd 面板入口）。</p>
+
+      <figure class="mockup-fig" onclick="openLightbox('assets/03-clash-proxy.jpg')">
+        <img src="assets/03-clash-proxy.jpg" alt="Melon Air Clash Mihomo 代理中心 UI 设计图" loading="lazy" />
+        <figcaption><span>图 03 · Clash (Mihomo) 代理中心（规则/全局/直连秒切 · F50 内存安全水位 · 策略组并发测速 · 订阅流量进度条）</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>子模块</th><th>核心能力</th><th>针对 F50 的专项优化</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>顶部总控栏</strong></td>
+              <td>服务启停/重启；<code>规则 Rule</code> / <code>全局 Global</code> / <code>直连 Direct</code> 分段秒切；<strong>Kill Switch 防漏流开关</strong>；出口 IP & Google/GitHub/OpenAI 四项连通性快检</td>
+              <td>内置 <strong>Mihomo 内存安全水位条</strong>（实时监测进程占用 vs F50 仅 <code>1.47 GB</code> 可用 RAM，过高时预警精简规则集防 OOM）</td>
+            </tr>
+            <tr>
+              <td><strong>策略组与节点</strong></td>
+              <td>横向胶囊切换策略组（节点选择 / AI 专线 / 流媒体 / 通讯）；<strong>⚡ 一键并发 URL-Test 延迟测速</strong>；按延迟升序排序；点击即刻切换</td>
+              <td>桌面端采用 3 列网格，手机端仅查看当前连接；延迟胶囊按 <code>&lt;120ms</code> 绿 / <code>120–300ms</code> 琥珀 / 超时红清晰区分</td>
+            </tr>
+            <tr>
+              <td><strong>机场订阅管理</strong></td>
+              <td>多订阅增删改查（URL 脱敏隐藏）、定时自动更新、手动一键拉取、自定义规则片段覆写（Override）</td>
+              <td>自动解析 <code>Subscription-Userinfo</code> 响应头，用 <code>3px</code> 细进度条直观显示各机场<strong>剩余流量与到期日期</strong></td>
+            </tr>
+            <tr>
+              <td><strong>设备分流与排障</strong></td>
+              <td><strong>局域网设备直连白名单</strong>（指定连入热点的设备绕过 Clash 省机场流量）；实时活跃连接搜索与断开；滚动内核日志；多引擎切换（Mihomo / sing-box / Xray / WireGuard）</td>
+              <td>所有日志与连接列表限制条数防低内存卡顿</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 6. AI 助手专题分析 -->
+    <section id="sec-6">
+      <h2><span class="sec-num">06</span>AI 助手专题分析：要不要做？做什么？</h2>
+
+      <div class="callout">
+        <strong>核心结论：做，但必须「极度克制、场景嵌入、可选配（Opt-in）」。</strong><br/>
+        F50 Linux 仅 <code>1.47 GB</code> 可用内存，<strong>绝不在设备本地跑端侧大模型</strong>；若启用则调用云端轻量高速 API（如 Gemini Flash / DeepSeek，每次仅数 KB HTTPS 请求，零本地内存开销）。未配置 API Key 时入口完全隐身，零干扰。
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>场景</th><th>具体价值与作用</th><th>建议</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>① 运营商长短信智能解析</strong></td>
+              <td>运营商账单/余量/停机短信格式千变万化（正则易漏）。AI 自动结构化提取「通用剩余流量、话费余额、预警级别、精准验证码」，过滤垃圾营销短信并在推送时附简明摘要。</td>
+              <td><span class="pill green">推荐支持</span></td>
+            </tr>
+            <tr>
+              <td><strong>② 一键网络故障 AI 诊断</strong></td>
+              <td>遇到「连上热点打不开网页 / 网速骤降 / AI 服务超时」时，一键打包采集当前快照（5G 频段/RSRP/SINR、是否误锁频、WAN/DNS、Mihomo 当前节点延迟、CPU 温度），人话输出根因 + 建议修复动作按钮。</td>
+              <td><span class="pill green">强烈推荐</span></td>
+            </tr>
+            <tr>
+              <td><strong>③ 自然语言生成规则 / AT 查询</strong></td>
+              <td>输入「把 claude.ai 走美国节点」或「查一下载波聚合状态」，自动生成 Mihomo 规则片段或只读 AT 指令，<strong>必须经人工二次确认后才执行</strong>。</td>
+              <td><span class="pill blue">按需确认执行</span></td>
+            </tr>
+            <tr>
+              <td><strong>④ 悬浮大聊天球 / 闲聊 / 自动改配置</strong></td>
+              <td>常驻悬浮球破坏极简无框视觉；无人值守自动修改防火墙/锁频参数极易导致随身路由失联变瞎。</td>
+              <td><span class="pill red">坚决不做</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p><strong>交互形态</strong>：绝不放悬浮气泡，只轻柔融入两处——① <code>⌘K</code> 全局命令面板（搜设置/短信，输入问句即唤起 Copilot）；② 短信页与网络异常时的克制微按钮 <code>✦ AI 诊断</code>，点击从右侧滑出极简分析抽屉。</p>
+
+      <figure class="mockup-fig" onclick="openLightbox('assets/06-system-ai.jpg')">
+        <img src="assets/06-system-ai.jpg" alt="Melon Air 系统设置、双系统与右侧 AI 诊断抽屉 UI 设计图" loading="lazy" />
+        <figcaption><span>图 06 · 系统设置、双系统控制与右侧克制型 AI 网络诊断抽屉（明确需人工点击确认才执行修复）</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+    </section>
+
+    <!-- 7. 通知样式体系 -->
+    <section id="sec-7">
+      <h2><span class="sec-num">07</span>三级通知样式体系（支持点击实时体验）</h2>
+      <p>拒绝传统后台刺眼的居中大弹窗，按事件紧急度与驻留需求划分为三级轻量通知，视觉与极简无框画布完全统一：</p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>级别</th><th>位置与视觉形态</th><th>适用场景</th><th>交互细节</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>L1 · 顶部胶囊轻提示</strong><br><code>Floating Pill Toast</code></td>
+              <td>桌面/手机均顶部居中悬浮，白底 <code>1px</code> 细框 + 极轻阴影</td>
+              <td>即时操作反馈（复制成功、切换节点、测速中、保存配置）</td>
+              <td>同一任务原地热更新不堆叠；成功 <code>2.8s</code> 消隐，错误 <code>5s</code></td>
+            </tr>
+            <tr>
+              <td><strong>L2 · 灵动事件卡片</strong><br><code>Event Banner</code></td>
+              <td>桌面右上角滑入 / 手机顶部全宽浮条滑入</td>
+              <td>收到新短信/验证码、未接来电、流量达 80% 预警、CPU 高温</td>
+              <td><strong>验证码短信直接内嵌 <code>[复制 849201]</code> 按钮</strong>，无需跳页直接点；<code>6s</code> 收起或手动关</td>
+            </tr>
+            <tr>
+              <td><strong>L3 · 通知中心抽屉</strong><br><code>Notification Drawer</code></td>
+              <td>点击顶栏右侧铃铛图标滑出（有未读时亮小圆点）</td>
+              <td>归档最近 30 条重要事件（短信、推送日志、高温、订阅告警）</td>
+              <td>防止错过瞬时提醒；支持点击跳转、一键已读与清空</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="demo-bar">
+        <span class="lbl">样式实时预览：</span>
+        <button class="btn primary" onclick="demoToast('已切换 Mihomo 节点至 香港 BGP 01 (38 ms)')">触发 L1 胶囊 Toast</button>
+        <button class="btn" onclick="demoSmsBanner()">触发 L2 验证码灵动卡片</button>
+        <button class="btn" onclick="demoWarnBanner()">触发 L2 流量/高温预警卡</button>
+      </div>
+    </section>
+
+    <!-- 8. 基础必备功能 -->
+    <section id="sec-8">
+      <h2><span class="sec-num">08</span>基础必备功能全景清单</h2>
+      <p>所有 <code>luci-app-mu300</code> 原生已打通的硬件与系统能力均完整保留，并统一为极简无框交互样式：</p>
+
+      <figure class="mockup-fig" onclick="openLightbox('assets/04-cellular-rf.jpg')">
+        <img src="assets/04-cellular-rf.jpg" alt="Melon Air 移动蜂窝与 5G 锁频射频 UI 设计图" loading="lazy" />
+        <figcaption><span>图 04 · 移动蜂窝与 5G 锁频射频（制式与频段锁定 · 流量配额与 TTL 伪装 · 邻区基站扫描表）</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+
+      <figure class="mockup-fig" onclick="openLightbox('assets/05-wifi-usb-mesh.jpg')">
+        <img src="assets/05-wifi-usb-mesh.jpg" alt="Melon Air 无线热点、USB 协议与 Vine WireGuard 组网 UI 设计图" loading="lazy" />
+        <figcaption><span>图 05 · 无线热点、USB 协议与 Vine 组网（5G/2.4G 单频切换 · NCM/RNDIS/ECM · Vine WG 状态 · 客户端分流白名单）</span><span class="zoom-hint">点击放大</span></figcaption>
+      </figure>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>模块</th><th>必备功能明细</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>桌面端流量配额</strong></td>
+              <td>月度配额卡片在用量上方显示本机号码。与短信收件箱一致，默认脱敏，点击眼睛图标可切换显示。离开页面、切换子标签、浏览器进入后台或号码变化时重新脱敏。</td>
+            </tr>
+            <tr>
+              <td><strong>移动蜂窝与射频</strong></td>
+              <td>SA / NSA / 仅 4G 制式切换 · LTE/NR 频段勾选锁定（持久化开机重放） · 邻区基站扫描与一键锁小区 · 详细射频遥测（锚点 / TA 距离 / MCS / BLER / QCI） · APN 与 IPv4v6 双栈 · 数据与漫游开关 · 基带软重启 · <strong>TTL 固定伪装防限速</strong> · 日/月/年流量配额与超额断网保护</td>
+            </tr>
+            <tr>
+              <td><strong>无线热点与 USB</strong></td>
+              <td>5 GHz / 2.4 GHz 单频切换、信道/频宽、国家码 · SSID / WPA2-PSK / 隐藏热点 · 已连接客户端实时速率/信号与 DHCP 租约 · LAN 网段修改（默认 <code>192.168.77.1</code>） · <strong>USB 协议切换（NCM / RNDIS / ECM）</strong>与 <strong>USB Host 外接网卡桥接</strong></td>
+            </tr>
+            <tr>
+              <td><strong>异地组网</strong></td>
+              <td><strong>Vine / WireGuard</strong> 内网隧道状态、握手时间、内网 IP 展示、快捷启停与配置文件编辑</td>
+            </tr>
+            <tr>
+              <td><strong>系统与双系统安全</strong></td>
+              <td><strong>双系统控制</strong>（一键切回 Android 含锁频未重置提醒 / 锁定 Linux） · <strong>CPU 三档温控模式</strong>（省电 / 均衡 / 性能）与四路温度 · LED 亮度与熄灯超时 · <strong>Web 终端（ttyd）</strong> 与 <strong>受保护 AT 终端</strong> · 登录防爆破保护 · 配置加密导出/恢复 · 在线与离线固件升级 · 系统日志 · <strong>一键直达原生 LuCI 高级后台</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sec-9">
+      <h2><span class="sec-num">09</span>手机端页面与操作范围</h2>
+      <p>视口宽度不超过 <code>860px</code> 时显示轻量版。浅色主题使用 <code>#F2F2F7</code> 背景、白色分组和 <code>#00B765</code> 强调色。深色主题沿用炭黑背景和柔蓝强调色。两种主题都使用纯色，禁止渐变，包括图表填充和按钮。</p>
+      <p>一级页面使用 36px 标题，二级页面居中显示标题。正文 16–17px，分组圆角 15px，行高约 46–51px，分隔线与正文左侧对齐。底栏固定并预留安全区，搜索和确认操作保持可触达。</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>底栏入口</th><th>手机端保留</th><th>仅电脑端提供</th></tr></thead>
+        <tbody>
+          <tr><td>概览</td><td>实时上下行、下载趋势、剩余流量、蜂窝数据和 Wi-Fi 开关、已连接设备入口</td><td>详细监控、测速、快捷诊断和配额修改</td></tr>
+          <tr><td>短信</td><td>搜索、刷新、查看会话和短信详情、复制验证码</td><td>发送、删除、SIM 同步、转发配置、投递日志和 AI 解析</td></tr>
+          <tr><td>Clash</td><td>服务总开关、运行状态、当前节点、模式、连接数和代理流量</td><td>切换节点和模式、测速、订阅、路由、规则、日志和核心维护</td></tr>
+          <tr><td>网络</td><td>Wi-Fi 开关、共享二维码、频段和信道、蜂窝制式和信号、访客审批和设备管理</td><td>热点名称与密码、信道配置、锁频、邻区、APN、TTL、名单策略、USB 和隧道配置</td></tr>
+          <tr><td>更多</td><td>型号、固件、运行时间、管理地址、指示灯、主题、通知、确认重启、退出登录</td><td>CPU、TCP、基带、系统切换、LuCI 和 AI 配置</td></tr>
+        </tbody>
+      </table></div>
+      <h3>访问路径与操作反馈</h3>
+      <ul>
+        <li><strong>收件箱 → 短信详情</strong>。点击验证码或会话进入只读对话，返回后保留搜索内容。收件箱直接提供复制按钮。</li>
+        <li><strong>网络 → 访客审批</strong>。入口标明待处理数量。申请显示设备、IP、申请时间和留言。默认放行 24 小时、限速 10 Mbps、绕过 Clash，允许调整。刷新时保留未提交的选择。支持拒绝、允许和撤销。</li>
+        <li><strong>概览或网络 → 已连接设备 → 设备详情</strong>。按接口分组，支持搜索名称、IP 和 MAC。通过网桥转发表识别 USB 主机，无法判断接口的设备归入“其他”。在线数仅统计已确认连接的设备，邻居表中状态待确认的设备单列为只读，历史租约不展示。详情显示速率，可限速和切换直连。仅在线 Wi-Fi 设备可确认拉黑并踢出。手机和电脑均禁止拉黑当前管理设备及免审批设备，无法识别管理设备或已启用白名单时停止拉黑。成功后返回列表并保留筛选，断开失败时单独提示。</li>
+        <li><strong>网络与 Clash</strong>。联网状态与 Wi-Fi 热点开关分别展示，蜂窝数据暂停时明确提示。Clash 无活动连接时显示 0 条，连接信息获取失败时显示 —。</li>
+        <li><strong>深链接</strong>。手机打开锁频、热点配置等旧链接时回到网络摘要，短信转发和 Clash 配置链接回到对应首页。切换到宽屏后恢复桌面导航。界面分工不改变后端权限。</li>
+        <li><strong>菜单切换与状态刷新</strong>。首次读取前，设备开关显示不可操作的中性占位。再次进入页面时，先显示当前登录会话内上次确认的状态，同时在后台刷新。读取失败不把开关重置为关闭。缓存回显只读，各控件在对应接口确认后独立解锁。子页重访刷新时保留未保存的输入。保存开始前发出的旧请求作废，写入期间的新读取等待写入结束。退出登录或会话失效后清空缓存。</li>
+        <li><strong>缓存与换卡</strong>。桌面端和手机端仅在本次登录的内存中复用数据。SIM 卡列表只缓存脱敏展示字段。顶栏轮询同时核对启动标识和已就绪卡的档案标识。启动标识变化或运行时间回退时，清空全部设备缓存并重新读取当前页面。换卡、身份读取失败或计量未就绪时，清除旧卡档案、用量、短信摘要和配置表单。新卡识别完成后再读取该卡的套餐和网络设置。缓存不能作为修改配置、审批、断开连接或变更 USB 协议的依据。</li>
+        <li><strong>菜单回归验收</strong>。新增页面或标签时，在 <code>dev/verify-v21-cdp.mjs</code> 中覆盖返回菜单的场景。首次读取成功后切走，暂停接口响应再切回，检查前两帧的主要内容和开关，包括空列表与零值。恢复请求后检查新值，离开页面或被更新请求取代的响应不得回写。</li>
+        <li><strong>缺失值与真实零值</strong>。未读到的制式、频段、协商速率等显示「未知」或「—」。设备明确返回的 0、关闭和自动选择分别按实际含义展示。USB 当前协议与已保存的启动协议分开显示。</li>
+        <li><strong>热点编辑</strong>。按热点所属无线设备读取已保存的国家码、频段和信道。未配置时提示用户按实际使用地区选择，保留预设列表以外的原值。仅修改名称时保留原有带宽、加密方式和密码。密钥缺失的加密热点不生成连接二维码。主动清空已有密码时，二次确认后才能改为开放热点。</li>
+        <li><strong>配置写入</strong>。热点、接入名单、推送和 AI 设置在本次读取成功前只读。热点与流量配额只提交改动字段。推送接口整组保存时保留未编辑的过滤与通知设置。AI 建议缺少必要参数时停止执行并显示原因。</li>
+        <li><strong>热点保存</strong>。国家码取自热点关联的无线设备。信道选择、扫描推荐和 AI 共用 F50 的地区、频段和频宽限制。切换频段时预选自动，保存前允许手动更改。先检查待提交配置，再限时应用。回读一致且已启用的热点稳定运行后确认。验证失败时请求回滚，失联后等待设备超时恢复，再核对待提交项。</li>
+        <li><strong>蜂窝与 USB</strong>。手动和 AI 锁频按任务结果反馈。AI 只替换明确指定的 NR 或 LTE 频段组。部分配额保存失败后按回读结果列出未确认项，保留输入。USB 按钮选中已保存的协议，说明文字单列当前协议、有效期和开机策略。保存新协议时保持启动策略。</li>
+        <li><strong>短信与推送</strong>。未启用的 Webhook 模板不代表已选通道。仅修改来电通知时保留原有邮件、短信和推送配置。发送结果待定时可查询最近一次任务，查询不会重新发送。切换会话或延迟查询后请通过会话核对结果。</li>
+        <li><strong>操作反馈</strong>。提交时禁用对应控件，失败时显示原因并保留上次确认的值。重启和拉黑需要二次确认。</li>
+      </ul>
+    </section>
+
+    <!-- 10. v2.1 进阶交互与管控方案 -->
+    <section id="sec-10">
+      <h2><span class="sec-num">10</span>v2.1 进阶交互与管控方案</h2>
+      <p>基于实机联调与桌面端交互评审，v2.1 在保持极简无框视觉（浅色 <code>#10B981</code> / 纯哑光深色 <code>#161616</code> + 柔蓝 <code>#58A6FF</code> 与 <strong>#07 Air Stream</strong> 品牌标识）的基础上，落地以下 <strong>9 项核心进阶体验与安全管控升级</strong>：</p>
+
+      <div class="callout">
+        <strong>设计总原则：</strong>所有高级能力均坚持「<strong>零本地重依赖</strong>（纯 OpenWrt 原生工具 <code>curl</code> / <code>iwinfo</code> / <code>nftables</code> / <code>uhttpd</code>）」、「<strong>高危操作人工兜底</strong>（AI 只提议、不越权）」与「<strong>小白友好引导</strong>（专业项自带 <code>?</code> 科普浮层、未配置模块展示友好空状态）」。
+      </div>
+
+      <!-- 10.1 & 10.2 -->
+      <div class="grid-2">
+        <div class="quad">
+          <div class="quad-hd">
+            <span class="quad-title">10.1 持久化登录会话（24h 静默续期）</span>
+            <span class="pill green">体验修复</span>
+          </div>
+          <p>修复旧版启动时调用 <code>session.list</code> 触发权限拒绝（<code>status 6</code>）导致页面刷新掉登录的问题：</p>
+          <ul>
+            <li><strong>会话存储</strong>：令牌由 <code>sessionStorage</code> 迁移至 <code>localStorage</code>，同浏览器刷新、重开标签页均保持登录态。</li>
+            <li><strong>启动校验</strong>：改用 ACL 已放行的 <code>system.board</code> 校验会话有效性，仅在真正返回 <code>-32002</code> / <code>status 6</code> 时弹出登录层。</li>
+            <li><strong>24 小时有效期与续期</strong>：<code>session.login</code> 请求 <code>timeout: 86400</code>（24h），前台活跃期间周期性静默保活，退出登录时显式调用 <code>session.destroy</code> 并清除本地令牌。</li>
+          </ul>
+        </div>
+
+        <div class="quad">
+          <div class="quad-hd">
+            <span class="quad-title">10.2 内置一键测网速（Speed Test）</span>
+            <span class="pill blue">实机探针</span>
+          </div>
+          <p>在概览首页快捷瓷砖与顶栏 <code>⌘K</code> 新增「一键测网速」弹窗，通过路由器真机 <code>curl</code> 实测，避免客户端 Wi-Fi 瓶颈干扰：</p>
+          <ul>
+            <li><strong>双链路对比</strong>：支持一键切换或对比「<strong>5G 蜂窝直连</strong>（绕过代理）」与「<strong>Clash 代理出口</strong>」两条链路。</li>
+            <li><strong>核心指标</strong>：实测并展示 <strong>延迟（Ping ms）</strong>、<strong>抖动（Jitter ms）</strong>、<strong>下行带宽（Mbps）</strong>、<strong>上行带宽（Mbps）</strong> 与当前出口 IP。</li>
+            <li><strong>测速历史</strong>：保留最近 10 次测速记录（时间、链路模式、下行/上行/延迟），便于比对锁频或切换节点前后的真实收益。</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 10.3 & 10.4 -->
+      <div class="quad" style="margin-top: 12px;">
+        <div class="quad-hd">
+          <span class="quad-title">10.3 AI 全链路排障（事件埋点 + 环境感知快照）</span>
+          <span class="pill blue">可观测性</span>
+        </div>
+        <p>为避免 AI 脱离上下文「盲猜」，后端新增轻量级事件环形日志与只读诊断快照接口，用户唤起 AI 抽屉时自动附带脱敏现场：</p>
+        <ul>
+          <li><strong>环形事件埋点</strong>：在 <code>/tmp/melon-air-events.log</code> 仅内存维护最近 <strong>200 条</strong> 关键动作与异常事件（锁频、切节点、订阅拉取、QoS/ACL 变更、基带重连、门户审批），零闪存磨损。</li>
+          <li><strong>脱敏诊断快照（<code>melonair.diag_snapshot</code>）</strong>：一键聚合硬件温度与内存水位、5G 射频（RAT/频段/RSRP/SINR/PCI）、Wi-Fi 信道与在线终端数、Mihomo 核心状态与最近错误日志、外网/DNS/代理连通性探针，以及最近事件流；<strong>严格剔除所有密码、API Key、订阅 Token 与 Webhook 密钥</strong>。</li>
+        </ul>
+      </div>
+
+      <div class="quad" style="margin-top: 22px;">
+        <div class="quad-hd">
+          <span class="quad-title">10.4 AI 受控写入（白名单 + 强制二次确认）</span>
+          <span class="pill amber">安全红线</span>
+        </div>
+        <p>AI 助手默认只读分析；当需要修复配置时，仅允许输出结构化「<strong>待确认变更卡片（改动前 → 改动后）</strong>」，必须由管理员<strong>人工点击「确认执行」</strong>后才触发对应 ubus 写入，严禁静默自动落盘。</p>
+        <div class="table-wrap" style="margin-top: 12px;">
+          <table>
+            <thead>
+              <tr><th>分级</th><th>操作范围</th><th>执行约束</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="pill green">允许提议白名单</span></td>
+                <td>切换 Clash 节点/代理模式 · 调整 Wi-Fi 信道 · 切换 CPU 温控档位（省电/均衡/性能） · 开关 TCP BBR · 调整单设备 QoS 限速或 Clash 直连绕过 · 开关 LED 自动熄灭 · 重置频段为自动全频段</td>
+                <td>前端渲染「改动前 → 改动后」对比卡片，仅在人工点击「确认执行」后执行单次 RPC，并写入事件埋点</td>
+              </tr>
+              <tr>
+                <td><span class="pill red">严禁触碰红线</span></td>
+                <td>修改 root/Wi-Fi 密码 · 切回 Android / 刷写固件 / 恢复出厂 · 执行任意 Shell / 危险 AT 指令 · 修改防火墙/SSH/ACL 鉴权 · 删除短信或导出/读取明文密钥与订阅链接</td>
+                <td>后端与前端双重拦截，AI 仅可给出文字排查建议，绝不允许生成可执行变更按钮</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 10.5 & 10.6 -->
+      <div class="grid-2" style="margin-top: 22px;">
+        <div class="quad">
+          <div class="quad-hd">
+            <span class="quad-title">10.5 Wi-Fi 密码一键生成与一键复制</span>
+            <span class="pill green">热点便捷</span>
+          </div>
+          <p>在「无线热点设置」密码输入框右侧提供两颗轻量按钮：</p>
+          <ul>
+            <li><strong>一键生成</strong>：生成 <strong>12 位易读强密码</strong>（大小写字母 + 数字 + 标点，主动剔除易混淆字符 <code>0 / O / 1 / l / I</code>），生成后自动切为明文可见便于核对。</li>
+            <li><strong>一键复制 &amp; 二维码联动</strong>：支持单点复制密码并弹出 Toast 提示；密码或 SSID 任一字符变动时，右侧 <code>WIFI:T:WPA;...</code> 扫码预览实时重绘。</li>
+          </ul>
+        </div>
+
+        <div class="quad">
+          <div class="quad-hd">
+            <span class="quad-title">10.6 专业配置项「<code>?</code> 科普浮层」+ AI 推荐</span>
+            <span class="pill blue">小白友好</span>
+          </div>
+          <p>在专业射频与网络参数标题旁统一挂载克制的 <code>?</code> 圆标，点击弹出简洁科普卡片：</p>
+          <ul>
+            <li><strong>覆盖范围</strong>：蜂窝制式（SA/NSA/4G）、频段锁定（n78/n41/n28）、APN/TTL 伪装、邻区基站（RSRP/SINR/PCI）、Clash 模式与 Kill Switch、USB 协议（NCM/RNDIS/ECM）、CPU 档位与 TCP BBR。</li>
+            <li><strong>卡片内容</strong>：1 句大白话解释「这是干什么的」+「日常推荐值」+ 底部快捷按钮 <strong>「✦ 让 AI 结合当前状态推荐」</strong>（直接带入当前遥测上下文唤起 AI 抽屉）。</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 10.7 & 10.9 -->
+      <div class="grid-2" style="margin-top: 12px;">
+        <div class="quad">
+          <div class="quad-hd">
+            <span class="quad-title">10.7 无线信道智能辅助（邻区扫频）</span>
+            <span class="pill green">射频优化</span>
+          </div>
+          <p>在无线热点信道选择旁新增「扫描周边信道」能力，后端调用原生 <code>iwinfo wlan0 scan</code> 统计周边 AP 分布：</p>
+          <ul>
+            <li><strong>拥挤度标注</strong>按当前国家码、频宽及相邻信道重叠评估干扰，排除 DFS。扫描失败或没有数据时保留原选择。</li>
+            <li><strong>一键优选</strong>：扫描完成后提供「采用建议」按钮，降低手动选频门槛。</li>
+          </ul>
+        </div>
+
+        <div class="quad">
+          <div class="quad-hd">
+            <span class="quad-title">10.9 Clash 未启动 / 未导入订阅友好空状态</span>
+            <span class="pill amber">容错体验</span>
+          </div>
+          <p>消除未配置订阅或核心未启动时的生硬报错，将原本卡在「正在加载策略组...」与原始红字 <code>Failed to reach local Mihomo API</code> 替换为清晰的引导态：</p>
+          <ul>
+            <li><strong>无订阅态</strong>：自动收起空白代理流量波形区，展示引导卡片与主按钮 <strong>「前往导入机场订阅 →」</strong>（直达订阅 Tab）。</li>
+            <li><strong>已导入但未启动态</strong>：展示状态说明与一键操作 <strong>「立即启动 Mihomo 核心」</strong>，启动成功后自动展开波形与策略组面板。</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 10.8 Captive Portal -->
+      <div class="quad" style="margin-top: 22px;">
+        <div class="quad-hd">
+          <span class="quad-title">10.8 Wi-Fi 扫码准入管控（Captive Portal + 管理员审批）</span>
+          <span class="pill green">零依赖原生安全</span>
+        </div>
+        <p>面向随身共享热点场景（如咖啡馆、出差同行临时借网），基于 OpenWrt 原生 <strong><code>nftables</code>（表 <code>melon_portal</code> + 集合 <code>allowed_mac</code>）+ <code>uhttpd</code> + 独立轻量页 <code>portal.html</code></strong> 实现免密扫码申请、管理员一键审批放行：</p>
+
+        <div class="flow-steps">
+          <div class="flow-step">
+            <div class="flow-num num">1</div>
+            <div>
+              <div class="flow-title">访客连入 Wi-Fi 并自动触发 Captive Portal</div>
+              <div class="flow-desc">未在 <code>nftables</code> <code>allowed_mac</code> 集合中的设备发起 HTTP 请求时，被 <code>melon_portal</code> 拦截并引导至本地 <code>http://192.168.77.1/melon-air/portal.html</code>（或由访客扫描管理端二维码进入）。</div>
+            </div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num num">2</div>
+            <div>
+              <div class="flow-title">免密填写设备昵称并提交申请</div>
+              <div class="flow-desc">访客无需知道管理员密码，填写昵称与可选备注后点击「提交联网申请」，后端通过 ARP 自动识别其真实 <code>IP + MAC</code> 并写入待审批队列。</div>
+            </div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num num">3</div>
+            <div>
+              <div class="flow-title">管理员收到双重实时审批提醒</div>
+              <div class="flow-desc">管理后台顶栏铃铛亮起未读红点（L3 通知中心），同时复用 <code>mu300-sms-forward</code> 通道向管理员手机的飞书 / Bark 推送准入申请提醒。</div>
+            </div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num num">4</div>
+            <div>
+              <div class="flow-title">管理员在「终端限速与黑白名单」一站式审批配置</div>
+              <div class="flow-desc">在待审批队列中单行配置接入策略，无需跨页操作：</div>
+              <div class="flow-tags">
+                <span class="flow-tag">设备备注名</span>
+                <span class="flow-tag">单设备 QoS 限速</span>
+                <span class="flow-tag">走 Clash / 仅直连</span>
+                <span class="flow-tag">有效期：2 小时 / 24 小时 / 永久</span>
+              </div>
+            </div>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num num">5</div>
+            <div>
+              <div class="flow-title">原子放行与访客端 3 秒无感感知 ✓</div>
+              <div class="flow-desc">点击「批准放行」后，后端原子写入 <code>nftables allowed_mac</code> 并联动生效 QoS 与分流规则；访客端 <code>portal.html</code> 每 3 秒轮询 <code>portal_check</code>，自动切换为「已批准放行」绿标状态。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout" style="margin-bottom: 0;">
+          <strong>防锁死豁免机制（强制）：</strong>所有 <strong>USB 网卡接口（<code>usb0</code> / <code>usb1</code>）</strong> 以及 <strong>开启准入管控时当前管理员设备的 MAC 地址</strong> 默认永久写入豁免集合，确保任何情况下管理员都不会被自己锁在路由器门外。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast-host"></div>
+  <div id="banner-host"></div>
+  <div id="lightbox" onclick="this.classList.remove('open')"><img id="lightbox-img" src="" alt="放大预览" /></div>
+
+<script>
+  function openLightbox(src) {
+    document.getElementById('lightbox-img').src = src;
+    document.getElementById('lightbox').classList.add('open');
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open');
+  });
+  // Theme toggle
+  const btn = document.getElementById('toggle-theme');
+  btn.addEventListener('click', () => {
+    document.documentElement.classList.toggle('dark');
+    btn.textContent = document.documentElement.classList.contains('dark')
+      ? '☀ 切换浅色极简阅读' : '☾ 切换深色 / 浅色阅读';
+  });
+
+  // L1 Toast demo
+  function demoToast(text) {
+    const host = document.getElementById('toast-host');
+    host.innerHTML = '';
+    const el = document.createElement('div');
+    el.className = 'toast-pill';
+    el.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;background:var(--brand)"></span><span></span>';
+    el.lastChild.textContent = text;
+    host.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 260); }, 2800);
+  }
+
+  // L2 Incoming SMS Event Banner demo
+  function demoSmsBanner() {
+    const host = document.getElementById('banner-host');
+    const card = document.createElement('div');
+    card.className = 'event-banner';
+    card.innerHTML = `
+      <div class="event-top">
+        <span style="display:flex;align-items:center;gap:7px"><span style="width:7px;height:7px;border-radius:50%;background:var(--brand)"></span>新短信 · 10655010189</span>
+        <span style="font-size:11px;color:var(--subtle);cursor:pointer" onclick="this.closest('.event-banner').remove()">关闭</span>
+      </div>
+      <div class="event-msg">【中国联通】您的登录验证码为 849201，5 分钟内有效。本机剩余通用流量 142.60GB。</div>
+      <div class="event-foot">
+        <span class="otp-chip">849201</span>
+        <button class="btn primary" style="padding:4px 12px" onclick="demoToast('已复制验证码 849201 ✓'); this.closest('.event-banner').remove()">一键复制</button>
+      </div>`;
+    host.prepend(card);
+    setTimeout(() => { if (card.parentNode) card.remove(); }, 6500);
+  }
+
+  // L2 Warning Banner demo
+  function demoWarnBanner() {
+    const host = document.getElementById('banner-host');
+    const card = document.createElement('div');
+    card.className = 'event-banner';
+    card.innerHTML = `
+      <div class="event-top">
+        <span style="display:flex;align-items:center;gap:7px"><span style="width:7px;height:7px;border-radius:50%;background:var(--pill-amber-fg)"></span>流量配额预警 · 80%</span>
+        <span style="font-size:11px;color:var(--subtle);cursor:pointer" onclick="this.closest('.event-banner').remove()">关闭</span>
+      </div>
+      <div class="event-msg">本账期已用流量 160.2 GB / 200 GB，已同步推送至 Bark 通知。</div>
+      <div class="event-foot">
+        <span class="pill amber">剩余 39.8 GB</span>
+        <button class="btn" style="padding:4px 10px" onclick="this.closest('.event-banner').remove()">知道了</button>
+      </div>`;
+    host.prepend(card);
+    setTimeout(() => { if (card.parentNode) card.remove(); }, 6500);
+  }
+</script>
+</body>
+</html>

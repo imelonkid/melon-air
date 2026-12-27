@@ -1,0 +1,25 @@
+#!/bin/sh
+# Resolve only the HTTP peer. rpcd runs separately and cannot see REMOTE_ADDR.
+printf 'Cache-Control: no-store\r\nContent-Type: application/json\r\n'
+forbidden() {
+    printf 'Status: 403 Forbidden\r\n\r\n{}\n'
+    exit 0
+}
+# uhttpd exports Authorization to CGI, but drops custom session headers.
+case "${HTTP_AUTHORIZATION:-}" in
+    "Bearer "*) sid=${HTTP_AUTHORIZATION#Bearer } ;;
+    *) forbidden ;;
+esac
+case "$sid" in ''|*[!0-9a-fA-F]*) forbidden ;; esac
+[ "${#sid}" = 32 ] || forbidden
+access=$(ubus call session access "{\"ubus_rpc_session\":\"$sid\",\"scope\":\"ubus\",\"object\":\"melonair\",\"function\":\"clients_list\"}" | jsonfilter -e '@.access')
+[ "$access" = true ] || forbidden
+
+# An unresolved/ambiguous peer must not authorize changes to a filter.
+mac=$(ip neigh show | awk -v peer="$REMOTE_ADDR" '
+    $1 == peer && !/FAILED|INCOMPLETE/ {
+        for (i = 2; i < NF; ++i) if ($i == "lladdr") { mac = tolower($(i+1)); count++ }
+    }
+    END { if (count == 1 && length(mac) == 17 && mac ~ /^[0-9a-f:]+$/) print mac }
+')
+printf '\r\n{"mac":"%s"}\n' "$mac"

@@ -1,0 +1,21 @@
+# OS & editor
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Sensitive & local runtime
+.env
+.env.*
+*.key
+*.pem
+data/
+tmp/
+*.log
+
+# Device backups, firmware binaries & third-party cloned repos (NEVER commit)
+F50/
+
+# Node / scratch
+node_modules/

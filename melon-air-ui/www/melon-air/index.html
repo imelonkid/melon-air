@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Melon Air · ZTE F50 OpenWrt</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cstyle%3Epath%7Bstroke:%2310B981%7D@media(prefers-color-scheme:dark)%7Bpath%7Bstroke:%2358A6FF%7D%7D%3C/style%3E%3Cpath d='M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5' stroke-width='2.7' stroke-linecap='round'/%3E%3Cpath d='M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5' stroke-width='2.1' stroke-linecap='round' stroke-opacity='0.58'/%3E%3Cpath d='M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5' stroke-width='1.8' stroke-linecap='round' stroke-opacity='0.35'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="./css/melon-air.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Global Header -->
+    <header class="topbar">
+      <button id="mobile-back" class="mobile-only" aria-label="返回"><i class="chevron"></i></button>
+      <div class="brand" id="brand-home" role="button" tabindex="0" aria-label="返回概览首页">
+        <svg width="32" height="32" viewBox="0 0 36 36" fill="none" style="color:var(--brand)">
+          <path d="M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>
+          <path d="M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-opacity="0.58"/>
+          <path d="M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.35"/>
+        </svg>
+        <div>
+          <div class="brand-title desktop-only">MELON AIR</div><div class="mobile-only" id="mobile-title">Melon Air</div>
+          <div class="brand-sub" id="top-os-sub">ZTE F50 · OpenWrt</div>
+        </div>
+      </div>
+
+      <div class="top-center num">
+        <span class="pill green" id="top-rat-pill">5G SA 在线</span>
+        <span id="top-model">ZTE F50 (T760)</span>
+        <span class="top-sep">·</span>
+        <span id="top-ip">192.168.77.1</span>
+        <span class="top-sep">·</span>
+        <span id="top-temp">--.-°C</span>
+      </div>
+
+      <div class="top-right">
+        <button class="search-trigger" id="btn-cmd" type="button" aria-label="搜索设置、短信或问 AI">
+          <span>搜索设置、短信或问 AI…</span>
+          <span class="kbd">⌘K</span>
+        </button>
+        <button id="mobile-menu" class="icon-btn" type="button" popovertarget="header-actions" aria-label="更多操作">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M4 12h.1M12 12h.1M20 12h.1" stroke-width="4"/>
+          </svg>
+        </button>
+        <button id="mobile-refresh" class="icon-btn" aria-label="刷新">
+          <svg viewBox="0 0 24 24"><path d="M19.5 8A8 8 0 1 0 20 15M20 3v6h-6"/></svg>
+        </button>
+        <button id="mobile-info" class="icon-btn" aria-label="设备信息与设置">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M11 11h1v6m-2 0h4M12 7v.1"/></svg>
+        </button>
+        <div id="header-actions">
+          <button class="icon-btn" id="btn-ai" type="button" title="AI 网络诊断">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+            <span class="mobile-only">AI 网络诊断</span>
+          </button>
+          <button class="icon-btn" id="btn-theme" type="button" title="切换浅色 / 深色模式">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" id="icon-theme"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span class="mobile-only">切换浅色 / 深色</span>
+          </button>
+          <button class="icon-btn" id="btn-notif" type="button" title="通知中心">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span class="bell-dot" id="bell-dot" style="display:none"></span>
+            <span class="mobile-only">通知中心</span>
+          </button>
+        </div>
+        <button class="btn sm" id="btn-reboot" type="button">重启</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Desktop Sidebar -->
+      <aside class="sidebar">
+        <div class="nav-item active" data-page="overview">
+          <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z"/></svg><span>概览首页</span><span class="mobile-label">概览</span></div>
+        </div>
+        <div class="nav-item" data-page="sms">
+          <div class="nav-l"><svg class="mobile-only" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M2 11a10 9 0 1 1 6 8.3L4 21l.9-3.8A9 9 0 0 1 2 11Z"/></svg><svg class="desktop-only" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>短信与远程推送</span><span class="mobile-label">短信</span></div>
+          <span class="badge num" id="nav-sms-badge" style="display:none">0</span>
+        </div>
+        <div class="nav-item" data-page="clash">
+          <div class="nav-l"><svg class="mobile-only" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M7.5 8 4 13m12.5-5 3.5 5M10 19h4"/></svg><svg class="desktop-only" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Clash 代理中心</span><span class="mobile-label">Clash</span></div>
+        </div>
+        <button class="nav-item" data-page="network">
+          <span class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M7 7a7 7 0 0 0 0 10M17 7a7 7 0 0 1 0 10M4 4a11 11 0 0 0 0 16M20 4a11 11 0 0 1 0 16"/></svg>网络</span>
+        </button>
+        <div class="nav-item" data-page="cellular">
+          <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg><span>移动网络</span><span class="mobile-label">网络</span></div>
+        </div>
+        <div class="nav-item" data-page="wifi">
+          <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg><span>无线 · 终端 · USB</span></div>
+        </div>
+
+        <div class="sidebar-foot">
+          <div class="nav-item" id="nav-switch-android">
+            <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 2.1l4 4-4 4"/><path d="M3 12.2v-2a4 4 0 0 1 4-4h14"/><path d="M7 21.9l-4-4 4-4"/><path d="M21 11.8v2a4 4 0 0 1-4 4H3"/></svg><span>切回 Android</span></div>
+          </div>
+          <div class="nav-item" data-page="settings">
+            <div class="nav-l"><svg class="mobile-only" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-width="4" stroke-linecap="round" d="M4 12h.1M12 12h.1M20 12h.1"/></svg><svg class="desktop-only" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 9H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9"/></svg><span>系统与原生 LuCI</span><span class="mobile-label">更多</span></div>
+          </div>
+          <div class="nav-item" id="nav-logout" style="color:var(--muted)">
+            <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg><span>退出登录</span></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Viewport -->
+      <main class="main" id="main-viewport">
+        <section class="page active" id="page-overview"></section>
+        <section class="page" id="page-sms"></section>
+        <section class="page" id="page-clash"></section>
+        <section class="page" id="page-network"></section>
+        <section class="page" id="page-cellular"></section>
+        <section class="page" id="page-wifi"></section>
+        <section class="page" id="page-settings"></section>
+        <button class="btn" id="mobile-logout" hidden>退出登录</button>
+      </main>
+    </div>
+  </div>
+
+  <!-- Notification Drawer (L3) -->
+  <div class="overlay" id="notif-overlay">
+    <div class="drawer">
+      <div class="card-hd" style="margin:0;padding-bottom:12px;border-bottom:1px solid var(--line)">
+        <span class="card-title">通知中心</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn sm" id="notif-clear" type="button">全部已读</button>
+          <button class="btn sm" id="notif-close" type="button">关闭</button>
+        </div>
+      </div>
+      <div id="notif-list" style="display:flex;flex-direction:column;gap:10px"></div>
+    </div>
+  </div>
+
+  <!-- AI Diagnostic Slide-Over Drawer -->
+  <div class="overlay" id="ai-overlay">
+    <div class="drawer">
+      <div class="card-hd" style="margin:0;padding-bottom:12px;border-bottom:1px solid var(--line)">
+        <span class="card-title">✦ AI 网络诊断与助手</span>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="pill gray" id="ai-status-pill" style="font-size:11px">按需云端 API</span>
+          <button class="btn sm" id="ai-close" type="button">关闭</button>
+        </div>
+      </div>
+      <div id="ai-body" style="display:flex;flex-direction:column;gap:12px;flex:1;overflow-y:auto;font-size:13px"></div>
+      <div class="ai-chips" id="ai-chips" style="display:none">
+        <button class="ai-chip" type="button" data-ai-prompt="帮我查一下现在有哪些接入设备，各自的实时网速和 Clash 状态">查在线设备</button>
+        <button class="ai-chip" type="button" data-ai-prompt="帮我查一下当前 Clash 策略组和节点延迟，推荐一个最快的节点">选最快 Clash 节点</button>
+        <button class="ai-chip" type="button" data-ai-prompt="帮我查一下当前的 5G 射频信号、频段、锁频状态和流量余量，给出优化建议">诊断 5G 信号</button>
+        <button class="ai-chip" type="button" data-ai-prompt="帮我查看当前 Wi-Fi 配置并扫描周边信道干扰，推荐最空闲的信道">扫描最优 Wi-Fi 信道</button>
+      </div>
+      <div class="compose">
+        <input class="input" id="ai-input" placeholder="如：查在线设备 / 选最快节点 / 诊断 5G 信号…" />
+        <button class="btn primary" id="ai-send" type="button">发送</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ⌘K Command Palette -->
+  <div class="center-modal" id="cmd-modal">
+    <div class="modal-box" style="padding:14px">
+      <input class="input" id="cmd-input" placeholder="搜索页面、操作，或输入问题调用 ✦ AI 诊断…" />
+      <div id="cmd-list" style="margin-top:10px;display:flex;flex-direction:column;gap:4px;max-height:360px;overflow-y:auto"></div>
+    </div>
+  </div>
+
+  <!-- Wi-Fi QR Modal -->
+  <div class="center-modal" id="qr-modal">
+    <div class="modal-box" style="text-align:center;max-width:340px">
+      <h3 style="font-size:16px;margin-bottom:6px">扫码连接 Wi-Fi 热点</h3>
+      <p style="font-size:12.5px;color:var(--muted);margin-bottom:14px" id="qr-ssid">Melon_Air_5G · WPA2-PSK</p>
+      <div class="qr-box qr-guard-box" id="qr-svg-host"></div>
+      <div class="qr-ctrl-row">
+        <button class="btn sm" id="qr-modal-toggle" type="button">显示二维码（60 秒）</button>
+        <span class="qr-countdown num" id="qr-modal-timer" style="display:none"></span>
+      </div>
+      <p class="qr-sec-note" id="qr-modal-note">二维码含 Wi-Fi 明文密码，展示 60 秒后自动隐藏；建议配合「扫码准入审批」防截图扩散。</p>
+      <button class="btn primary" style="width:100%" id="qr-close" type="button">关闭</button>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div class="center-modal" id="confirm-modal">
+    <div class="modal-box" style="max-width:400px">
+      <h3 id="cf-title" style="font-size:16px;margin-bottom:8px">确认操作</h3>
+      <p id="cf-msg" style="font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:18px"></p>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn" id="cf-cancel" type="button">取消</button>
+        <button class="btn primary" id="cf-ok" type="button">确认执行</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Built-in SpeedTest Modal -->
+  <div class="center-modal" id="speedtest-modal">
+    <div class="modal-box" style="max-width:540px">
+      <div class="card-hd" style="margin-bottom:12px">
+        <div>
+          <span class="card-title">⚡ 内置一键测网速 (Speed Test)</span>
+          <div class="card-sub" style="margin-top:2px">路由器真机 curl 实测，支持对比 5G 直连与 Clash 代理链路</div>
+        </div>
+        <button class="btn sm" id="st-close" type="button">关闭</button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+        <div class="seg" id="st-mode-seg">
+          <button data-st-mode="direct" class="active" type="button">5G 直连</button>
+          <button data-st-mode="proxy" type="button">Clash 代理</button>
+          <button data-st-mode="both" type="button">双链路对比</button>
+        </div>
+        <button class="btn primary" id="st-run-btn" type="button">开始测速</button>
+      </div>
+
+      <div id="st-status-bar" style="font-size:12px;color:var(--muted);margin-bottom:12px">点击「开始测速」实测当前真实带宽与延迟</div>
+
+      <div class="st-metrics num" id="st-metrics">
+        <div class="st-metric"><span>延迟 Ping</span><b id="st-ping">--</b></div>
+        <div class="st-metric"><span>抖动 Jitter</span><b id="st-jitter">--</b></div>
+        <div class="st-metric"><span>下行 Download</span><b id="st-dl" style="color:var(--brand)">--</b></div>
+        <div class="st-metric"><span>上行 Upload</span><b id="st-ul" style="color:var(--blue)">--</b></div>
+      </div>
+
+      <div id="st-compare-box" style="display:none;margin-top:12px"></div>
+
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+        <div style="font-size:12px;font-weight:650;color:var(--muted);margin-bottom:8px">最近测速记录</div>
+        <div id="st-history" class="num" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow-y:auto"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Contextual HelpTip Popover -->
+  <div class="help-popover" id="help-popover" role="dialog" aria-hidden="true">
+    <div class="help-pop-hd">
+      <b id="help-pop-title">参数说明</b>
+      <button type="button" class="help-pop-close" id="help-pop-close" aria-label="关闭">×</button>
+    </div>
+    <p class="help-pop-desc" id="help-pop-desc"></p>
+    <div class="help-pop-rec" id="help-pop-rec"></div>
+    <button type="button" class="btn primary sm" id="help-pop-ai" style="width:100%;margin-top:10px">✦ 问 AI 结合当前状态推荐</button>
+  </div>
+
+  <!-- OpenWrt Login Overlay -->
+  <div class="login-overlay" id="login-overlay" aria-modal="true" role="dialog">
+    <form class="login-card" id="login-form" autocomplete="on">
+      <div class="login-logo">
+        <svg width="38" height="38" viewBox="0 0 36 36" fill="none" style="color:var(--brand)">
+          <path d="M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>
+          <path d="M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-opacity="0.58"/>
+          <path d="M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.35"/>
+        </svg>
+        <div>
+          <div class="brand-title" style="font-size:18px">MELON AIR</div>
+          <div class="brand-sub">ZTE F50 · OpenWrt ubus 控制台</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div>
+          <label class="field-lbl" for="login-user">OpenWrt 用户名</label>
+          <input class="input" id="login-user" name="username" value="root" autocomplete="username" required />
+        </div>
+        <div>
+          <label class="field-lbl" for="login-pass">管理员密码</label>
+          <input class="input" id="login-pass" name="password" type="password" placeholder="输入 OpenWrt root 密码（默认可为空）" autocomplete="current-password" />
+        </div>
+        <div class="login-err" id="login-err" style="display:none"></div>
+        <button class="btn primary" id="login-submit" type="submit" style="height:38px;font-size:13.5px">登录 Melon Air</button>
+      </div>
+      <div class="login-foot">
+        <span>本地 ubus JSON-RPC 会话鉴权</span>
+        <a href="/cgi-bin/luci" target="_blank" rel="noopener">原生 LuCI →</a>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast-host"></div>
+  <div id="banner-host"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

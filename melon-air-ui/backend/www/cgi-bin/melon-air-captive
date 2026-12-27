@@ -1,0 +1,108 @@
+#!/bin/sh
+# Captive portal 404 redirector & guest self-peer resolver for Melon Air.
+# 1. GET /cgi-bin/melon-air-captive?peer=1 -> returns caller's own {ip, mac}
+#    from REMOTE_ADDR + ip neigh (only when Portal is enabled; never exposes other clients).
+# 2. Used as uhttpd error_page: when Portal is enabled, redirects OS connectivity probes
+#    and external HTTP hosts to http://192.168.77.1/melon-air/portal.html via HTTP 302.
+
+PORTAL_STATE="/etc/melon-air/portal.state"
+PORTAL_URL="http://192.168.77.1/melon-air/portal.html"
+
+en=0
+if [ -r "$PORTAL_STATE" ]; then
+    en=$(awk -F= '$1=="ENABLED"{print $2; exit}' "$PORTAL_STATE" 2>/dev/null)
+fi
+
+if [ "${QUERY_STRING:-}" = "peer=1" ]; then
+    printf 'Cache-Control: no-store\r\nContent-Type: application/json\r\n'
+    if [ "$en" != "1" ]; then
+        printf 'Status: 403 Forbidden\r\n\r\n{"ok":0}\n'
+        exit 0
+    fi
+    peer="${REMOTE_ADDR#::ffff:}"
+    mac=$(ip neigh show 2>/dev/null | awk -v p="$peer" '
+        $1 == p && !/FAILED|INCOMPLETE/ {
+            for (i = 2; i < NF; ++i) if ($i == "lladdr") { m = tolower($(i+1)); break }
+        }
+        END { if (length(m) == 17 && m ~ /^[0-9a-f:]+$/) print m }
+    ')
+    if [ -z "$mac" ] && [ -r /tmp/dhcp.leases ]; then
+        mac=$(awk -v p="$peer" '$3 == p { print tolower($2); exit }' /tmp/dhcp.leases 2>/dev/null)
+    fi
+    ip4=""
+    case "$peer" in
+        *.*.*.*) ip4="$peer" ;;
+        *)
+            if [ -n "$mac" ]; then
+                ip4=$(ip -4 neigh show 2>/dev/null | awk -v m="$mac" '
+                    !/FAILED|INCOMPLETE/ {
+                        for (i = 2; i < NF; ++i) if ($i == "lladdr" && tolower($(i+1)) == m) { print $1; exit }
+                    }
+                ')
+                if [ -z "$ip4" ] && [ -r /tmp/dhcp.leases ]; then
+                    ip4=$(awk -v m="$mac" 'tolower($2) == m { print $3; exit }' /tmp/dhcp.leases 2>/dev/null)
+                fi
+            fi
+            ;;
+    esac
+    printf '\r\n{"ok":1,"ip":"%s","mac":"%s"}\n' "${ip4:-$peer}" "$mac"
+    exit 0
+fi
+
+host="${HTTP_HOST:-}"
+host="${host%%:*}"
+uri="${REQUEST_URI:-}"
+
+redirect=0
+if [ "$en" = "1" ]; then
+    case "$host" in
+        ''|192.168.77.1|127.0.0.1|localhost|\[::1\])
+            case "$uri" in
+                /generate_204*|/hotspot-detect.html*|/connecttest.txt*|/ncsi.txt*|/canonical.html*|/success.txt*|/library/test/success.html*)
+                    redirect=1 ;;
+            esac
+            ;;
+        *)
+            redirect=1 ;;
+    esac
+fi
+
+if [ "$redirect" = "1" ]; then
+    peer="${REMOTE_ADDR#::ffff:}"
+    rmac=$(ip neigh show 2>/dev/null | awk -v p="$peer" '
+        $1 == p && !/FAILED|INCOMPLETE/ {
+            for (i = 2; i < NF; ++i) if ($i == "lladdr") { m = tolower($(i+1)); break }
+        }
+        END { if (length(m) == 17 && m ~ /^[0-9a-f:]+$/) print m }
+    ')
+    if [ -z "$rmac" ] && [ -r /tmp/dhcp.leases ]; then
+        rmac=$(awk -v p="$peer" '$3 == p { print tolower($2); exit }' /tmp/dhcp.leases 2>/dev/null)
+    fi
+    rip=""
+    case "$peer" in
+        *.*.*.*) rip="$peer" ;;
+        *)
+            if [ -n "$rmac" ]; then
+                rip=$(ip -4 neigh show 2>/dev/null | awk -v m="$rmac" '
+                    !/FAILED|INCOMPLETE/ {
+                        for (i = 2; i < NF; ++i) if ($i == "lladdr" && tolower($(i+1)) == m) { print $1; exit }
+                    }
+                ')
+            fi
+            ;;
+    esac
+    ts=$(date +%s 2>/dev/null || echo 1)
+    target="${PORTAL_URL}?t=${ts}"
+    [ -n "$rip" ] && target="${target}&ip=${rip}"
+    [ -n "$rmac" ] && target="${target}&mac=${rmac}"
+    printf 'Status: 302 Found\r\n'
+    printf 'Location: %s\r\n' "$target"
+    printf 'Cache-Control: no-store, no-cache, must-revalidate\r\n'
+    printf 'Pragma: no-cache\r\n'
+    printf 'Content-Type: text/html; charset=utf-8\r\n\r\n'
+    printf '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=%s"><title>Melon Air Wi-Fi 准入申请</title></head><body><p>正在跳转至 <a href="%s">Melon Air 上网申请页</a>…</p></body></html>\n' "$target" "$target"
+else
+    printf 'Status: 404 Not Found\r\n'
+    printf 'Content-Type: text/plain; charset=utf-8\r\n\r\n'
+    printf '404 Not Found\n'
+fi

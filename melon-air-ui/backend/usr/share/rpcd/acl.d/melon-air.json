@@ -1,0 +1,194 @@
+{
+	"melon-air": {
+		"description": "Melon-Air modern WebUI for ZTE F50 OpenWrt (telemetry, Wi-Fi, clients, QoS, bypass, Mihomo, AI)",
+		"read": {
+			"ubus": {
+				"melonair": [
+					"sim_profiles",
+					"clients_list",
+					"mihomo_api",
+					"sub_list",
+					"ai_config_get",
+					"speedtest_status",
+					"diag_snapshot",
+					"wifi_channel_scan",
+					"portal_status",
+					"portal_check"
+				],
+				"mu300dash": [
+					"sysinfo",
+					"status",
+					"signal",
+					"lock_get",
+					"lock_job",
+					"usb_get",
+					"usb_net_list",
+					"lang_get",
+					"power_get",
+					"ttl_get",
+					"led_get",
+					"tcp_get",
+					"boot_get",
+					"cpu_get",
+					"cpu_voltage_get",
+					"traffic_get",
+					"ops_log",
+					"packages_get",
+					"security_get",
+					"sim_get",
+					"simcard_get",
+					"update_get",
+					"update_job"
+				],
+				"mu300rates": [
+					"netdev"
+				],
+				"mu300vpn": [
+					"status",
+					"profiles",
+					"engines",
+					"subscriptions",
+					"settings"
+				],
+				"uci": [
+					"get",
+					"changes",
+					"configs"
+				],
+				"hostapd.*": [
+					"get_clients",
+					"get_status"
+				],
+				"system": [
+					"board",
+					"info"
+				],
+				"network.device": [
+					"status"
+				]
+			},
+			"uci": [
+				"wireless",
+				"network",
+				"dhcp",
+				"unisoc_modem"
+			]
+		},
+		"write": {
+			"ubus": {
+				"melonair": [
+					"sim_enable",
+					"sim_save",
+					"sim_delete",
+					"sim_apn",
+					"client_limit_set",
+					"client_bypass_set",
+					"mihomo_api",
+					"sub_add",
+					"sub_refresh",
+					"sub_edit",
+					"sub_remove",
+					"sub_upload_yaml",
+					"ai_config_set",
+					"ai_chat",
+					"speedtest_run",
+					"event_log",
+					"portal_toggle",
+					"portal_submit",
+					"portal_approve",
+					"portal_reject",
+					"portal_revoke"
+				],
+				"mu300dash": [
+					"act",
+					"at",
+					"at_job",
+					"at_history",
+					"lock_set",
+					"sms_list",
+					"sms_show",
+					"sms_send",
+					"sms_job",
+					"sms_delete",
+					"sms_sync",
+					"usb_set",
+					"usb_net_add",
+					"power_set",
+					"ttl_set",
+					"led_set",
+					"tcp_set",
+					"forward_get",
+					"forward_set",
+					"forward_test",
+					"forward_log_clear",
+					"cpu_set",
+					"cpu_tune",
+					"traffic_set",
+					"sim_set",
+					"simcard_set"
+				],
+				"mu300vpn": [
+					"job",
+					"service",
+					"killswitch",
+					"use",
+					"profile_add",
+					"profile_rename",
+					"profile_remove",
+					"profile_check",
+					"profile_option",
+					"profile_reveal",
+					"profile_edit",
+					"latency",
+					"sub_add",
+					"sub_refresh",
+					"sub_remove",
+					"setting_set",
+					"logs"
+				],
+				"uci": [
+					"set",
+					"add",
+					"delete",
+					"commit",
+					"apply",
+					"confirm",
+					"rollback",
+					"revert"
+				],
+				"hostapd.*": [
+					"del_client"
+				],
+				"system": [
+					"reboot"
+				],
+				"network": [
+					"reload"
+				]
+			},
+			"uci": [
+				"wireless",
+				"network",
+				"dhcp",
+				"unisoc_modem"
+			]
+		}
+	},
+	"unauthenticated": {
+		"description": "Guest Captive Portal submit and status polling without router root credentials",
+		"read": {
+			"ubus": {
+				"melonair": [
+					"portal_check"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"melonair": [
+					"portal_submit"
+				]
+			}
+		}
+	}
+}

@@ -1,0 +1,546 @@
+#!/usr/bin/ucode
+// Melon-Air ClashMo-style Subscription Manager for OpenWrt (ZTE F50)
+// - Fetches HTTPS subscriptions with ClashMo-style User-Agent, header parsing
+//   (subscription-userinfo, content-disposition, profile-update-interval) &
+//   sanitized HTTP error extraction.
+// - Sanitizes Clash/Mihomo YAML so upstream mu300-vpn/mihomo.sh never silently
+//   skips valid airport configs (\uXXXX emoji escapes, BOM, CR, ---/..., tags).
+// - Stores subscription metadata + URLs in /etc/melon-air/subs.json (0600) and
+//   delegates actual Mihomo profiles to stock /opt/mu300/bin/mu300-vpn.
+
+import * as fs from 'fs';
+
+const SUBS_FILE = '/etc/melon-air/subs.json';
+const VPN_BIN = '/opt/mu300/bin/mu300-vpn';
+const DEFAULT_UA = 'Clash.Meta/1.18.0';
+const MAX_YAML_BYTES = 1048576; // 1 MiB (mu300-vpn limit)
+let TMP_SEQ = 0;
+
+function reply(obj) {
+	print(sprintf('%J\n', obj));
+	exit(0);
+}
+
+function fail(msg, detail) {
+	let o = { ok: 0, error: msg };
+	if (detail) o.detail = detail;
+	reply(o);
+}
+
+function readJson(path, fallback) {
+	let raw = fs.readfile(path);
+	if (raw == null) return fallback;
+	let parsed = null;
+	try { parsed = json(raw); } catch (e) { parsed = null; }
+	return parsed ?? fallback;
+}
+
+function writeJson0600(path, obj) {
+	let tmp = path + '.new.' + time();
+	fs.writefile(tmp, sprintf('%J\n', obj));
+	fs.chmod(tmp, 0600);
+	fs.rename(tmp, path);
+}
+
+function runCmd(argv, stdinStr) {
+	// Use temp files for stdout/stderr so arguments never touch a shell
+	let base = sprintf('/tmp/melon-sub-%d-%d', time(), ++TMP_SEQ);
+	let outF = base + '.out';
+	let errF = base + '.err';
+	let inF = base + '.in';
+	let shArgs = [];
+	for (let a in argv) {
+		push(shArgs, "'" + replace(a + '', "'", "'\\''") + "'");
+	}
+	let cmd = join(' ', shArgs) + ' >' + outF + ' 2>' + errF;
+	if (stdinStr != null) {
+		fs.writefile(inF, stdinStr);
+		fs.chmod(inF, 0600);
+		cmd += ' <' + inF;
+	} else {
+		cmd += ' </dev/null';
+	}
+	let rc = system(cmd);
+	let out = fs.readfile(outF) ?? '';
+	let err = fs.readfile(errF) ?? '';
+	fs.unlink(outF);
+	fs.unlink(errF);
+	if (stdinStr != null) fs.unlink(inF);
+	return { rc, out, err };
+}
+
+function hostOf(rawUrl) {
+	let m = match(rawUrl, /^(https?:\/\/[^\/\?#]+)/i);
+	return m ? m[1] : '';
+}
+
+function validHttpsUrl(u) {
+	if (type(u) != 'string') return false;
+	u = trim(u);
+	if (length(u) < 10 || length(u) > 2048) return false;
+	if (match(u, /[[:space:][:cntrl:]]/) || index(u, '"') >= 0 || index(u, "'") >= 0) return false;
+	return !!match(u, /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/|$)/);
+}
+
+function validName(n) {
+	if (type(n) != 'string') return false;
+	n = trim(n);
+	if (length(n) < 1 || length(n) > 64) return false;
+	return !match(n, /[[:cntrl:]]/);
+}
+
+function sanitizeErrorReason(body, headers) {
+	if (headers && match(lc(headers), /cf-mitigated:[ \t]*challenge/)) {
+		return '订阅服务开启了 Cloudflare 人机防护挑战，路由器无法直连拉取，请在电脑下载后点「上传本地 YAML」导入';
+	}
+	let s = trim(body ?? '');
+	if (!length(s)) return '';
+	// Try JSON message extraction like ClashMo subscription.Reason()
+	try {
+		let j = json(s);
+		if (type(j) == 'object') {
+			for (let k in ['message', 'msg', 'error', 'detail']) {
+				if (type(j[k]) == 'string' && length(j[k])) { s = j[k]; break; }
+			}
+		}
+	} catch (e) {}
+	// Strip HTML tags & collapse whitespace (pure POSIX ERE)
+	s = replace(s, /<[^>]+>/g, ' ');
+	s = replace(s, /https?:\/\/[^[:space:]]+/g, '[链接]');
+	s = replace(s, /[A-Za-z0-9_-]{20,}/g, '•••');
+	s = trim(replace(s, /[[:space:]]+/g, ' '));
+	if (index(s, 'proxies:') >= 0 || index(s, '://') >= 0) return '';
+	if (length(s) > 120) s = substr(s, 0, 120) + '…';
+	return s;
+}
+
+function parseUserInfo(headers) {
+	let m = match(headers, /subscription-userinfo:[ \t]*([^\r\n]+)/i);
+	if (!m) return null;
+	let info = { upload: 0, download: 0, total: 0, expire: 0 };
+	let found = false;
+	for (let part in split(m[1], ';')) {
+		let kv = match(trim(part), /^([a-zA-Z]+)[ \t]*=[ \t]*([0-9.eE+-]+)/);
+		if (!kv) continue;
+		let k = lc(kv[1]);
+		let v = int(+kv[2]);
+		if (k == 'upload' || k == 'download' || k == 'total' || k == 'expire') {
+			info[k] = v;
+			found = true;
+		}
+	}
+	return found ? info : null;
+}
+
+function parseFilename(headers) {
+	let m = match(headers, /content-disposition:[^\r\n]*filename\*?=(UTF-8''|")?([^";\r\n]+)/i);
+	if (!m) return '';
+	let name = trim(m[2] || '');
+	// Basic %XX decode for UTF-8 filenames
+	name = replace(name, /%([0-9A-Fa-f]{2})/g, (all, h) => chr(hex(h)));
+	name = replace(name, /\.(yaml|yml|txt)$/i, '');
+	return trim(name);
+}
+
+function parseUpdateInterval(headers) {
+	let m = match(headers, /profile-update-interval:[ \t]*([0-9]+)/i);
+	return m ? int(m[1]) : 0;
+}
+
+// Decode \uXXXX (including UTF-16 surrogate pairs for emoji flags!) and \xXX
+// into real UTF-8 so upstream mihomo.sh's strict awk check accepts the YAML.
+function decodeEscapes(line) {
+	if (index(line, '\\u') < 0 && index(line, '\\x') < 0 && index(line, '\\U') < 0) {
+		return line;
+	}
+	// First: surrogate pairs \uD800-\uDBFF followed by \uDC00-\uDFFF
+	line = replace(line, /\\u([Dd][89AaBb][0-9A-Fa-f]{2})\\u([Dd][CcDdEeFf][0-9A-Fa-f]{2})/g, (all, hi, lo) => {
+		let cp = 0x10000 + ((hex(hi) - 0xD800) << 10) + (hex(lo) - 0xDC00);
+		return uchr(cp);
+	});
+	// Single \uXXXX
+	line = replace(line, /\\u([0-9A-Fa-f]{4})/g, (all, h) => {
+		let cp = hex(h);
+		if (cp < 0x20 || cp == 0x7f) return ' ';
+		return uchr(cp);
+	});
+	// \xXX
+	line = replace(line, /\\x([0-9A-Fa-f]{2})/g, (all, h) => {
+		let cp = hex(h);
+		if (cp < 0x20 || cp == 0x7f) return ' ';
+		return uchr(cp);
+	});
+	return line;
+}
+
+function sanitizeClashYaml(raw) {
+	if (!raw || !length(raw)) return { ok: false, error: '订阅内容为空' };
+	// Strip UTF-8 BOM
+	if (substr(raw, 0, 3) == "\xef\xbb\xbf") raw = substr(raw, 3);
+	// Normalize line endings (CRLF and lone CR)
+	raw = replace(raw, /\r\n/g, "\n");
+	raw = replace(raw, /\r/g, "\n");
+	// Strip Unicode line separators NEL/LS/PS that mihomo.sh rejects
+	raw = replace(raw, "\xc2\x85", ' ');
+	raw = replace(raw, "\xe2\x80\xa8", ' ');
+	raw = replace(raw, "\xe2\x80\xa9", ' ');
+	// Strip control chars except TAB and LF
+	raw = replace(raw, /[[:cntrl:]]/g, c => (c == "\n" || c == "\t") ? c : '');
+
+	let lines = split(raw, "\n");
+	let out = [];
+	let inProxies = false;
+	let inBlock = false;
+	let shiftBlock = false;
+	let nodeCount = 0;
+
+	for (let i = 0; i < length(lines); i++) {
+		let l = lines[i];
+		// Drop YAML directives & document end/start markers
+		if (match(l, /^%/) || match(l, /^---[ \t]*$/) || match(l, /^\.\.\.[ \t]*$/)) continue;
+		// Replace leading tabs with 2 spaces
+		if (match(l, /^\t+/)) {
+			l = replace(l, /^\t+/, m => replace(m, /\t/g, '  '));
+		}
+		// Decode \uXXXX / \xXX escapes (mihomo.sh line 299 rejects hex escapes)
+		l = decodeEscapes(l);
+		// Strip trailing backslash continuation
+		if (match(l, /\\$/)) l = replace(l, /\\+$/, '');
+		// Strip YAML type tags like !!str / !!int outside comments
+		if (!match(l, /^[ \t]*#/)) {
+			l = replace(l, /([:{, \t])!![A-Za-z0-9_-]+[ \t]+/g, '$1');
+		}
+		// Unquote quoted top-level keys like 'proxies': -> proxies:
+		if (match(l, /^['"][A-Za-z0-9_-]+['"][ \t]*:/)) {
+			l = replace(l, /^['"]([A-Za-z0-9_-]+)['"]([ \t]*:)/, '$1$2');
+		}
+		// Detect top-level KEY: vs column-0 list item (- ...)
+		if (match(l, /^[A-Za-z0-9_-]+[ \t]*:/)) {
+			inBlock = true;
+			shiftBlock = false;
+			inProxies = !!match(l, /^proxies[ \t]*:/);
+		} else if (inBlock && match(l, /^-([ \t]|$)/)) {
+			// Standard YAML allows column-0 list items under a key, but mihomo.sh
+			// requires >= 2 spaces indentation for every line inside a block.
+			shiftBlock = true;
+			l = '  ' + l;
+		} else if (shiftBlock && length(trim(l)) > 0 && !match(l, /^[ \t]*#/)) {
+			l = '  ' + l;
+		}
+		if (inProxies && match(l, /^[ \t]+-[ \t]*(\{|name[ \t]*:)/)) {
+			nodeCount++;
+		}
+		// Guard 4096-byte line limit of mihomo.sh
+		if (length(l) > 4090) {
+			if (match(l, /^[ \t]*#/)) continue;
+			l = substr(l, 0, 4090);
+		}
+		push(out, l);
+	}
+
+	let cleaned = join("\n", out) + "\n";
+	if (!match(cleaned, /(^|\n)proxies[ \t]*:/) && !match(cleaned, /(^|\n)proxy-providers[ \t]*:/)) {
+		return { ok: false, error: '下载内容不是有效的 Clash / Mihomo YAML（缺少 proxies 或 proxy-providers）' };
+	}
+	if (length(cleaned) > MAX_YAML_BYTES) {
+		return { ok: false, error: sprintf('配置体积 %.2f MiB 超过设备 1 MiB 限制', length(cleaned) / 1048576.0) };
+	}
+	return { ok: true, content: cleaned, nodes: nodeCount };
+}
+
+function fetchSubscription(rawUrl, userAgent) {
+	let ua = trim(userAgent || '') || DEFAULT_UA;
+	let base = sprintf('/tmp/melon-fetch-%d-%d', time(), ++TMP_SEQ);
+	let hdrF = base + '.hdr';
+	let bodyF = base + '.body';
+	let cfg = sprintf('url = "%s"\nuser-agent = "%s"\n',
+		replace(rawUrl, '"', '\\"'),
+		replace(ua, '"', '\\"'));
+
+	let r = runCmd([
+		'curl', '-4', '-sS', '-L', '--retry', '1', '--retry-delay', '1',
+		'--max-time', '26', '--connect-timeout', '8',
+		'--proto', '=https', '--proto-redir', '=https',
+		'-D', hdrF, '-o', bodyF, '-w', '%{http_code}', '-K', '-'
+	], cfg);
+
+	let headers = fs.readfile(hdrF) ?? '';
+	let body = fs.readfile(bodyF) ?? '';
+	fs.unlink(hdrF);
+	fs.unlink(bodyF);
+
+	let httpCode = int(trim(r.out));
+	if (r.rc != 0 && httpCode == 0) {
+		let err = trim(r.err);
+		if (match(err, /\(28\)|timed out/i)) return { ok: false, error: '连接超时（订阅域名可能国内 5G 直连受限，请改用本地 YAML 上传）' };
+		if (match(err, /\(6\)|Could not resolve/i)) return { ok: false, error: 'DNS 无法解析该订阅域名' };
+		if (match(err, /\(35\)|\(60\)|SSL|TLS/i)) return { ok: false, error: 'TLS / 证书握手失败：' + sanitizeErrorReason(err, '') };
+		if (match(err, /\(1\)|Unsupported protocol/i)) return { ok: false, error: '订阅跳转到了不安全的 HTTP 协议被拦截' };
+		return { ok: false, error: '下载失败：' + (sanitizeErrorReason(err, '') || ('curl 退出码 ' + r.rc)) };
+	}
+	if (httpCode < 200 || httpCode >= 300) {
+		let reason = sanitizeErrorReason(body, headers);
+		let msg = reason ? sprintf('HTTP %d（%s）', httpCode, reason) : sprintf('HTTP %d', httpCode);
+		return { ok: false, error: msg };
+	}
+	if (!length(body)) {
+		return { ok: false, error: '订阅服务器返回了空内容' };
+	}
+	return {
+		ok: true,
+		body,
+		userInfo: parseUserInfo(headers),
+		filename: parseFilename(headers),
+		interval: parseUpdateInterval(headers)
+	};
+}
+
+function importToVpn(yamlContent, name, existingProfileId) {
+	let tmpYaml = sprintf('/tmp/melon-yaml-%d-%d.yaml', time(), ++TMP_SEQ);
+	fs.writefile(tmpYaml, yamlContent);
+	fs.chmod(tmpYaml, 0600);
+	let res;
+	if (existingProfileId) {
+		res = runCmd([VPN_BIN, 'profile', 'edit', existingProfileId, tmpYaml]);
+		if (res.rc != 0) {
+			// Fallback to adding a fresh profile if the old profile was deleted
+			res = runCmd([VPN_BIN, 'profile', 'add', 'mihomo', name, tmpYaml]);
+		} else {
+			fs.unlink(tmpYaml);
+			return { ok: true, profile_id: existingProfileId };
+		}
+	} else {
+		res = runCmd([VPN_BIN, 'profile', 'add', 'mihomo', name, tmpYaml]);
+	}
+	fs.unlink(tmpYaml);
+	if (res.rc != 0) {
+		let reason = sanitizeErrorReason(res.err || res.out, '');
+		return { ok: false, error: 'Mihomo 配置校验未通过：' + (reason || '请检查 YAML 格式') };
+	}
+	let pid = trim(res.out);
+	let lines = split(pid, "\n");
+	pid = trim(lines[length(lines) - 1] || '');
+	if (!match(pid, /^[A-Za-z0-9._-]+$/)) {
+		return { ok: false, error: '导入配置未返回有效 ID' };
+	}
+	return { ok: true, profile_id: pid };
+}
+
+function loadStore() {
+	let data = readJson(SUBS_FILE, { subscriptions: [] });
+	if (!data || type(data.subscriptions) != 'array') return { subscriptions: [] };
+	return data;
+}
+
+function publicSub(s) {
+	let expStr = '';
+	if (s.expire && s.expire > 0) {
+		let lt = localtime(s.expire);
+		if (lt) expStr = sprintf('%04d-%02d-%02d', lt.year, lt.mon, lt.mday);
+	}
+	let totalGb = s.total > 0 ? +(s.total / 1073741824.0) : 0;
+	let usedGb = s.total > 0 ? +((s.upload + s.download) / 1073741824.0) : 0;
+	let leftGb = totalGb > 0 ? (totalGb - usedGb > 0 ? totalGb - usedGb : 0) : 0;
+	return {
+		id: s.id,
+		name: s.name,
+		host: s.host || hostOf(s.url || ''),
+		has_url: s.url ? 1 : 0,
+		interval: s.interval ?? 0,
+		user_agent: s.user_agent || DEFAULT_UA,
+		nodes: s.nodes ?? 0,
+		upload: s.upload ?? 0,
+		download: s.download ?? 0,
+		total: s.total ?? 0,
+		total_gb: totalGb > 0 ? +(sprintf('%.1f', totalGb)) : 0,
+		used_gb: totalGb > 0 ? +(sprintf('%.1f', usedGb)) : 0,
+		left_gb: totalGb > 0 ? +(sprintf('%.1f', leftGb)) : 0,
+		expire_ts: s.expire ?? 0,
+		expire: expStr,
+		updated: s.updated ?? 0,
+		profile_id: s.profile_id || '',
+		profiles: s.profile_id ? [s.profile_id] : [],
+		managed: 1
+	};
+}
+
+function parseInput() {
+	let raw = fs.stdin.read('all') ?? '';
+	if (!length(trim(raw))) return {};
+	try { return json(raw) ?? {}; } catch (e) { return {}; }
+}
+
+let action = ARGV[0] || '';
+let inp = parseInput();
+
+if (action == 'sub_list') {
+	let store = loadStore();
+	let list = [];
+	for (let s in store.subscriptions) push(list, publicSub(s));
+	reply({ ok: 1, subscriptions: list });
+}
+
+if (action == 'sub_add') {
+	let url = trim(inp.url || '');
+	if (!validHttpsUrl(url)) fail('请输入有效的 HTTPS 订阅链接');
+	let ua = trim(inp.user_agent || '') || DEFAULT_UA;
+	let interval = inp.interval != null && inp.interval !== '' ? int(inp.interval) : 24;
+	if (interval < 0 || interval > 999) interval = 24;
+
+	let fetched = fetchSubscription(url, ua);
+	if (!fetched.ok) fail(fetched.error);
+
+	let name = trim(inp.name || '') || fetched.filename || '机场订阅';
+	if (!validName(name)) name = '机场订阅';
+	if (interval == 24 && inp.interval === undefined && fetched.interval > 0) interval = fetched.interval;
+
+	let san = sanitizeClashYaml(fetched.body);
+	if (!san.ok) fail(san.error);
+
+	let imp = importToVpn(san.content, name, null);
+	if (!imp.ok) fail(imp.error);
+
+	let store = loadStore();
+	let id = sprintf('msub-%d', time());
+	let ui = fetched.userInfo || { upload: 0, download: 0, total: 0, expire: 0 };
+	let rec = {
+		id, name, url, host: hostOf(url),
+		interval, user_agent: ua,
+		nodes: san.nodes,
+		upload: ui.upload, download: ui.download, total: ui.total, expire: ui.expire,
+		updated: time(),
+		profile_id: imp.profile_id
+	};
+	push(store.subscriptions, rec);
+	writeJson0600(SUBS_FILE, store);
+	reply({ ok: 1, subscription: publicSub(rec), profile_id: imp.profile_id });
+}
+
+if (action == 'sub_refresh') {
+	let targetId = trim(inp.id || '');
+	let store = loadStore();
+	let targets = [];
+	for (let s in store.subscriptions) {
+		if (targetId == 'all' || s.id == targetId) push(targets, s);
+	}
+	if (!length(targets)) fail('未找到对应订阅');
+	let errors = [];
+	for (let s in targets) {
+		if (!s.url) continue;
+		let fetched = fetchSubscription(s.url, s.user_agent || DEFAULT_UA);
+		if (!fetched.ok) { push(errors, s.name + '：' + fetched.error); continue; }
+		let san = sanitizeClashYaml(fetched.body);
+		if (!san.ok) { push(errors, s.name + '：' + san.error); continue; }
+		let imp = importToVpn(san.content, s.name, s.profile_id);
+		if (!imp.ok) { push(errors, s.name + '：' + imp.error); continue; }
+		s.profile_id = imp.profile_id;
+		s.nodes = san.nodes;
+		s.updated = time();
+		if (fetched.userInfo) {
+			s.upload = fetched.userInfo.upload;
+			s.download = fetched.userInfo.download;
+			s.total = fetched.userInfo.total;
+			s.expire = fetched.userInfo.expire;
+		}
+	}
+	writeJson0600(SUBS_FILE, store);
+	if (length(errors)) fail(join('；', errors));
+	let list = [];
+	for (let s in store.subscriptions) push(list, publicSub(s));
+	reply({ ok: 1, subscriptions: list });
+}
+
+if (action == 'sub_edit') {
+	let targetId = trim(inp.id || '');
+	let store = loadStore();
+	let found = null;
+	for (let s in store.subscriptions) {
+		if (s.id == targetId) { found = s; break; }
+	}
+	if (!found) fail('未找到可编辑的订阅');
+
+	let newName = trim(inp.name || '');
+	if (length(newName)) {
+		if (!validName(newName)) fail('订阅名称不合法（1-64 字符）');
+		if (newName != found.name && found.profile_id) {
+			runCmd([VPN_BIN, 'profile', 'set', found.profile_id, 'NAME', newName]);
+		}
+		found.name = newName;
+	}
+	if (inp.interval != null) {
+		let iv = inp.interval === '' ? 0 : int(inp.interval);
+		if (iv >= 0 && iv <= 999) found.interval = iv;
+	}
+	if (inp.user_agent != null) {
+		let ua = trim(inp.user_agent);
+		found.user_agent = length(ua) ? ua : DEFAULT_UA;
+	}
+	let newUrl = trim(inp.url || '');
+	if (length(newUrl)) {
+		if (!validHttpsUrl(newUrl)) fail('请输入有效的 HTTPS 订阅链接');
+		let fetched = fetchSubscription(newUrl, found.user_agent || DEFAULT_UA);
+		if (!fetched.ok) fail(fetched.error);
+		let san = sanitizeClashYaml(fetched.body);
+		if (!san.ok) fail(san.error);
+		let imp = importToVpn(san.content, found.name, found.profile_id);
+		if (!imp.ok) fail(imp.error);
+		found.url = newUrl;
+		found.host = hostOf(newUrl);
+		found.profile_id = imp.profile_id;
+		found.nodes = san.nodes;
+		found.updated = time();
+		if (fetched.userInfo) {
+			found.upload = fetched.userInfo.upload;
+			found.download = fetched.userInfo.download;
+			found.total = fetched.userInfo.total;
+			found.expire = fetched.userInfo.expire;
+		}
+	}
+	writeJson0600(SUBS_FILE, store);
+	reply({ ok: 1, subscription: publicSub(found) });
+}
+
+if (action == 'sub_remove') {
+	let targetId = trim(inp.id || '');
+	let store = loadStore();
+	let kept = [];
+	let removed = null;
+	for (let s in store.subscriptions) {
+		if (s.id == targetId) removed = s;
+		else push(kept, s);
+	}
+	if (removed) {
+		if (removed.profile_id) runCmd([VPN_BIN, 'profile', 'remove', removed.profile_id]);
+		store.subscriptions = kept;
+		writeJson0600(SUBS_FILE, store);
+		reply({ ok: 1 });
+	}
+	// Fallback: remove legacy stock mu300-vpn subscription if present
+	let r = runCmd([VPN_BIN, 'subscription', 'remove', targetId]);
+	if (r.rc == 0) reply({ ok: 1 });
+	fail('未找到对应订阅');
+}
+
+if (action == 'sub_upload_yaml') {
+	let name = trim(inp.name || '') || '本地 YAML 配置';
+	if (!validName(name)) name = '本地 YAML 配置';
+	let raw = inp.content || '';
+	let san = sanitizeClashYaml(raw);
+	if (!san.ok) fail(san.error);
+	let imp = importToVpn(san.content, name, null);
+	if (!imp.ok) fail(imp.error);
+	let store = loadStore();
+	let id = sprintf('mlocal-%d', time());
+	let rec = {
+		id, name, url: '', host: '本地 YAML 配置',
+		interval: 0, user_agent: '',
+		nodes: san.nodes, upload: 0, download: 0, total: 0, expire: 0,
+		updated: time(),
+		profile_id: imp.profile_id
+	};
+	push(store.subscriptions, rec);
+	writeJson0600(SUBS_FILE, store);
+	reply({ ok: 1, subscription: publicSub(rec), profile_id: imp.profile_id });
+}
+
+fail('Unknown sub action');

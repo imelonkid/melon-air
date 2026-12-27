@@ -1,0 +1,1739 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Melon Air · ZTE F50 OpenWrt 桌面端可交互原型 v2</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cstyle%3Epath%7Bstroke:%2310B981%7D@media(prefers-color-scheme:dark)%7Bpath%7Bstroke:%2358A6FF%7D%7D%3C/style%3E%3Cpath d='M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5' stroke-width='2.7' stroke-linecap='round'/%3E%3Cpath d='M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5' stroke-width='2.1' stroke-linecap='round' stroke-opacity='0.58'/%3E%3Cpath d='M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5' stroke-width='1.8' stroke-linecap='round' stroke-opacity='0.35'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    --bg: #f6f8fa;
+    --surface: #ffffff;
+    --sidebar: #fafbfc;
+    --surface-soft: #f4f7f6;
+    --line: #e8edf2;
+    --line-strong: #d8e0e8;
+    --ink: #0f172a;
+    --ink-2: #334155;
+    --muted: #64748b;
+    --subtle: #94a3b8;
+    --brand: #10b981;
+    --brand-dark: #059669;
+    --brand-soft: #ecfdf5;
+    --blue: #0ea5e9;
+    --blue-soft: #eff6ff;
+    --blue-fg: #2563eb;
+    --amber: #f59e0b;
+    --amber-soft: #fffbeb;
+    --amber-fg: #d97706;
+    --red: #ef4444;
+    --red-soft: #fef2f2;
+    --red-fg: #dc2626;
+    --gray-soft: #f1f5f9;
+    --shadow-card: 0 2px 10px rgba(15, 23, 42, 0.025);
+    --shadow-float: 0 14px 36px rgba(15, 23, 42, 0.12);
+    --radius: 14px;
+  }
+
+  html.dark {
+    --bg: #0a0f0e;
+    --surface: #111917;
+    --sidebar: #0e1514;
+    --surface-soft: #172320;
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --ink: #f1f5f9;
+    --ink-2: #cbd5e1;
+    --muted: #94a3b8;
+    --subtle: #64748b;
+    --brand: #34d399;
+    --brand-dark: #10b981;
+    --brand-soft: rgba(16, 185, 129, 0.15);
+    --blue: #38bdf8;
+    --blue-soft: rgba(56, 189, 248, 0.15);
+    --blue-fg: #38bdf8;
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.15);
+    --amber-fg: #fbbf24;
+    --red: #f87171;
+    --red-soft: rgba(248, 113, 113, 0.15);
+    --red-fg: #f87171;
+    --gray-soft: rgba(148, 163, 184, 0.14);
+    --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.25);
+    --shadow-float: 0 18px 46px rgba(0, 0, 0, 0.52);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Inter", "SF Pro Text", sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    transition: background 0.2s, color 0.2s;
+  }
+  .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+  button, input, select, textarea { font-family: inherit; color: inherit; }
+
+  /* Prototype Demo Bar */
+  .proto-bar {
+    height: 38px;
+    background: #0f172a;
+    color: #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    font-size: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 900;
+  }
+  .proto-bar-l, .proto-bar-r { display: flex; align-items: center; gap: 10px; }
+  .proto-tag { background: rgba(16,185,129,0.2); color: #34d399; padding: 2px 8px; border-radius: 99px; font-weight: 600; font-size: 11px; }
+  .proto-btn {
+    padding: 4px 10px; border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.16); background: transparent;
+    color: #cbd5e1; font-size: 11.5px; cursor: pointer;
+  }
+  .proto-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+
+  /* App Shell */
+  .app-shell { display: flex; flex-direction: column; min-height: calc(100vh - 38px); }
+
+  /* Top Global Header */
+  .topbar {
+    height: 60px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 24px;
+    position: sticky; top: 38px; z-index: 400; gap: 14px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; cursor: pointer; }
+  .brand-title { font-size: 16px; font-weight: 750; letter-spacing: 0.04em; line-height: 1.15; }
+  .brand-sub { font-size: 10.5px; color: var(--muted); }
+  .top-center { display: flex; align-items: center; gap: 14px; font-size: 12.5px; color: var(--muted); }
+  .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .search-trigger {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 8px;
+    border: 1px solid var(--line-strong); background: var(--bg);
+    color: var(--muted); font-size: 12.5px; cursor: pointer; min-width: 190px;
+  }
+  .search-trigger:hover { border-color: var(--brand); }
+  .kbd { margin-left: auto; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--subtle); }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--surface);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; position: relative; color: var(--ink-2);
+  }
+  .icon-btn:hover { border-color: var(--brand); color: var(--brand-dark); }
+  .bell-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--brand); }
+
+  /* Workspace */
+  .workspace { display: flex; flex: 1; min-height: 0; }
+  .sidebar {
+    width: 228px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--line);
+    padding: 16px 12px;
+    display: flex; flex-direction: column; gap: 4px; flex-shrink: 0;
+  }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 12px; border-radius: 9px;
+    font-size: 13.5px; font-weight: 500; color: var(--ink-2);
+    cursor: pointer; transition: all 0.14s;
+  }
+  .nav-item:hover { background: var(--surface-soft); }
+  .nav-item.active { background: var(--brand-soft); color: var(--brand-dark); font-weight: 650; }
+  html.dark .nav-item.active { color: var(--brand); }
+  .nav-l { display: flex; align-items: center; gap: 10px; }
+  .nav-l svg { width: 17px; height: 17px; stroke-width: 1.85; }
+  .badge { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: var(--brand); color: #fff; }
+  html.dark .badge { color: #052017; }
+  .sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+
+  /* Main Area - Full Width Airy */
+  .main { flex: 1; padding: 20px 26px 32px; overflow-y: auto; min-width: 0; }
+  .page { display: none; flex-direction: column; gap: 16px; width: 100%; max-width: 1520px; margin: 0 auto; }
+  .page.active { display: flex; }
+
+  /* Page Sub-Tabs (Clean Underline Style) */
+  .page-tabs {
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--line);
+    gap: 16px;
+  }
+  .tab-strip { display: flex; gap: 6px; }
+  .tab-btn {
+    padding: 10px 16px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    margin-bottom: -1px;
+    transition: all 0.15s;
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .tab-btn:hover { color: var(--ink); }
+  .tab-btn.active { color: var(--brand-dark); border-bottom-color: var(--brand); }
+  html.dark .tab-btn.active { color: var(--brand); }
+  .tab-pane { display: none; flex-direction: column; gap: 16px; }
+  .tab-pane.active { display: flex; }
+
+  /* Cards & Controls */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    box-shadow: var(--shadow-card);
+    min-width: 0;
+  }
+  .card-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 10px; }
+  .card-title { font-size: 14.5px; font-weight: 650; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+  .card-sub { font-size: 12px; color: var(--muted); }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.green { background: var(--brand-soft); color: var(--brand-dark); }
+  html.dark .pill.green { color: var(--brand); }
+  .pill.blue { background: var(--blue-soft); color: var(--blue-fg); }
+  .pill.amber { background: var(--amber-soft); color: var(--amber-fg); }
+  .pill.red { background: var(--red-soft); color: var(--red-fg); }
+  .pill.gray { background: var(--gray-soft); color: var(--muted); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7.5px 14px; border-radius: 8px;
+    border: 1px solid var(--line-strong); background: var(--surface);
+    color: var(--ink); font-size: 12.5px; font-weight: 600;
+    cursor: pointer; transition: all 0.14s; white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--brand); color: var(--brand-dark); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn.primary:hover { background: var(--brand-dark); color: #fff; }
+  html.dark .btn.primary { color: #052017; }
+  .btn.danger { border-color: rgba(239,68,68,0.4); color: var(--red-fg); }
+  .btn.danger:hover { background: var(--red-soft); border-color: var(--red); }
+  .btn.sm { padding: 4.5px 10px; font-size: 12px; }
+
+  .switch {
+    width: 42px; height: 24px; border-radius: 99px;
+    background: var(--line-strong); position: relative;
+    cursor: pointer; transition: background 0.18s; flex-shrink: 0; border: none;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; transition: transform 0.18s; box-shadow: 0 1px 3px rgba(0,0,0,0.18);
+  }
+  .switch.on { background: var(--brand); }
+  .switch.on::after { transform: translateX(18px); }
+
+  .seg {
+    display: inline-flex; padding: 3px; border-radius: 9px;
+    background: var(--surface-soft); border: 1px solid var(--line); gap: 2px;
+  }
+  .seg button {
+    padding: 5px 13px; border-radius: 7px; border: none;
+    background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .seg button.active { background: var(--brand); color: #fff; }
+  html.dark .seg button.active { color: #052017; }
+
+  .input, .select {
+    width: 100%; padding: 8px 11px; border-radius: 8px;
+    border: 1px solid var(--line-strong); background: var(--surface);
+    font-size: 13px; outline: none;
+  }
+  .input:focus, .select:focus { border-color: var(--brand); }
+  .select.sm { padding: 4px 8px; font-size: 12px; width: auto; }
+  .field-lbl { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; display: block; }
+
+  .grid-2 { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; }
+
+  /* Overview */
+  .hero-flex { display: grid; grid-template-columns: minmax(0,1.75fr) minmax(0,1fr); gap: 22px; align-items: center; }
+  .speed-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+  .speed-dl { color: var(--brand-dark); font-weight: 750; font-size: 17px; }
+  html.dark .speed-dl { color: var(--brand); }
+  .speed-ul { color: var(--blue); font-weight: 750; font-size: 17px; }
+  .wave-wrap { width: 100%; height: 92px; }
+  .wave-wrap svg { width: 100%; height: 100%; display: block; }
+  .topo-panel { border-left: 1px solid var(--line); padding-left: 22px; display: flex; flex-direction: column; gap: 14px; }
+  .topo-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .topo-nodes { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 0; }
+  .topo-node { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+  .topo-ico { width: 40px; height: 40px; border-radius: 11px; background: var(--surface-soft); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: var(--brand-dark); }
+  .topo-line { flex: 1; height: 2px; background: linear-gradient(90deg, var(--brand), var(--blue)); opacity: 0.45; border-radius: 2px; position: relative; top: -10px; }
+
+  .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px dashed var(--line); }
+  .toggle-row:last-child { border-bottom: none; padding-bottom: 2px; }
+  .toggle-row:first-child { padding-top: 2px; }
+  .toggle-l { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .toggle-ico { width: 34px; height: 34px; border-radius: 9px; background: var(--surface-soft); display: flex; align-items: center; justify-content: center; color: var(--ink-2); flex-shrink: 0; font-size: 12px; font-weight: 700; }
+  .toggle-name { font-size: 13.5px; font-weight: 600; }
+  .toggle-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .toggle-r { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+  .rings-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .ring-item { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 10px 6px; border-radius: 11px; background: var(--surface-soft); border: 1px solid var(--line); }
+  .ring-svg { width: 76px; height: 76px; position: relative; display: flex; align-items: center; justify-content: center; }
+  .ring-svg svg { transform: rotate(-90deg); width: 76px; height: 76px; }
+  .ring-val { position: absolute; font-size: 15px; font-weight: 750; }
+  .ring-lbl { font-size: 12.5px; font-weight: 600; margin-top: 8px; }
+  .ring-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  table.clean-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.clean-tbl th { text-align: left; color: var(--muted); font-weight: 600; padding: 7px 10px 10px; border-bottom: 1px solid var(--line); font-size: 11.5px; white-space: nowrap; }
+  table.clean-tbl td { padding: 11px 10px; border-bottom: 1px dashed var(--line); vertical-align: middle; }
+  table.clean-tbl tr:last-child td { border-bottom: none; }
+
+  .otp-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--brand-soft); border: 1px solid rgba(16,185,129,0.28); margin-bottom: 12px; }
+  .otp-code { font-family: "SF Mono", ui-monospace, monospace; font-size: 16px; font-weight: 800; letter-spacing: 0.06em; color: var(--brand-dark); }
+  html.dark .otp-code { color: var(--brand); }
+  .quick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+  .q-tile { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-soft); cursor: pointer; transition: all 0.14s; text-align: left; }
+  .q-tile:hover { border-color: var(--brand); background: var(--surface); }
+  .q-tile b { display: block; font-size: 12.5px; font-weight: 650; }
+  .q-tile span { display: block; font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+  /* ============ Full-Width 2-Column Borderless SMS Inbox ============ */
+  .sms-full-shell {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    height: calc(100vh - 200px);
+    min-height: 540px;
+    overflow: hidden;
+    box-shadow: var(--shadow-card);
+  }
+  .sms-left {
+    border-right: 1px solid var(--line);
+    display: flex; flex-direction: column;
+    background: var(--sidebar);
+    padding: 16px;
+    gap: 12px;
+    min-height: 0;
+  }
+  .sms-right {
+    display: flex; flex-direction: column;
+    padding: 18px 24px;
+    min-height: 0;
+    min-width: 0;
+  }
+  .conv-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .conv-item { padding: 12px 13px; border-radius: 10px; cursor: pointer; border: 1px solid transparent; background: var(--surface); }
+  .conv-item:hover { border-color: var(--line-strong); }
+  .conv-item.active { background: var(--brand-soft); border-color: rgba(16,185,129,0.35); }
+  .conv-top { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; font-weight: 650; margin-bottom: 4px; }
+  .conv-prev { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .chat-hd { display: flex; justify-content: space-between; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  .bubbles { flex: 1; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; padding-right: 6px; }
+  .bub { max-width: 72%; padding: 12px 15px; border-radius: 13px; background: var(--surface-soft); border: 1px solid var(--line); font-size: 13.5px; line-height: 1.55; }
+  .bub.out { align-self: flex-end; background: var(--brand); color: #fff; border-color: transparent; }
+  html.dark .bub.out { color: #052017; }
+  .bub-meta { font-size: 11px; color: var(--muted); margin-top: 6px; display: flex; justify-content: space-between; gap: 12px; }
+  .bub.out .bub-meta { color: rgba(255,255,255,0.85); }
+
+  .chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 10px; }
+  .chip { padding: 4px 11px; border-radius: 99px; border: 1px solid var(--line-strong); background: var(--surface); font-size: 12px; cursor: pointer; color: var(--ink-2); }
+  .chip:hover, .chip.active { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-dark); font-weight: 600; }
+  .compose { display: flex; gap: 10px; }
+
+  /* Full-Width 2-Column Push Settings */
+  .push-full-shell {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    min-height: 520px;
+    overflow: hidden;
+    box-shadow: var(--shadow-card);
+  }
+  .push-col-l { padding: 22px 26px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
+  .push-col-r { padding: 22px 26px; background: var(--sidebar); display: flex; flex-direction: column; gap: 14px; }
+
+  /* Clash Nodes & Flags */
+  .node-card {
+    padding: 12px 14px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--surface-soft);
+    display: flex; align-items: center; justify-content: space-between;
+    cursor: pointer; transition: all 0.14s;
+  }
+  .node-card:hover { border-color: var(--brand); }
+  .node-card.selected { border-color: var(--brand); background: var(--brand-soft); }
+  .node-name { font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+  .flag { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 15px; border-radius: 3px; overflow: hidden; border: 1px solid rgba(0,0,0,0.08); flex-shrink: 0; }
+  .flag svg { width: 100%; height: 100%; display: block; }
+  .sub-bar-track { height: 5px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 6px; }
+  .sub-bar-fill { height: 100%; border-radius: 99px; background: var(--brand); }
+
+  /* Drawers, Modals & Toasts */
+  .overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(15, 23, 42, 0.36); backdrop-filter: blur(3px); display: none; justify-content: flex-end; }
+  .overlay.open { display: flex; }
+  .drawer { width: min(420px, 94vw); height: 100%; background: var(--surface); border-left: 1px solid var(--line); padding: 20px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--shadow-float); overflow-y: auto; }
+  .center-modal { position: fixed; inset: 0; z-index: 1100; background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(3px); display: none; align-items: center; justify-content: center; padding: 18px; }
+  .center-modal.open { display: flex; }
+  .modal-box { width: min(480px, 100%); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 16px; padding: 20px; box-shadow: var(--shadow-float); }
+
+  #toast-host { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 1500; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .toast-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); font-size: 12.5px; font-weight: 600; animation: fadeDown 0.18s ease-out; }
+  #banner-host { position: fixed; top: 54px; right: 20px; z-index: 1400; width: 350px; display: flex; flex-direction: column; gap: 10px; }
+  .event-banner { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 13px; padding: 13px 15px; box-shadow: var(--shadow-float); animation: fadeDown 0.22s ease-out; }
+  @keyframes fadeDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+
+  <!-- Prototype Toolbar -->
+  <div class="proto-bar">
+    <div class="proto-bar-l">
+      <span class="proto-tag">DESKTOP PROTOTYPE v2</span>
+      <span>Melon Air · ZTE F50 OpenWrt 桌面端交互原型（页面 Tab 分层 · 订阅导入 · 国旗与代理流量图 · 终端限速与黑白名单）</span>
+    </div>
+    <div class="proto-bar-r">
+      <button class="proto-btn" onclick="simulateIncomingOtp()">📩 模拟来验证码短信</button>
+      <button class="proto-btn" onclick="openAiDrawer()">✦ 唤起 AI 诊断</button>
+      <button class="proto-btn" id="btn-theme" onclick="toggleTheme()">☾ 深色模式</button>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand" onclick="go('overview')">
+        <svg width="32" height="32" viewBox="0 0 36 36" fill="none" style="color:var(--brand)">
+          <path d="M5.5 25.5C9.5 13 14 10 18 18C22 26 26.5 23 30.5 10.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>
+          <path d="M8.5 28.5C12 18.5 15.2 16.5 18 22C20.8 27.5 24 25.5 27.5 15.5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-opacity="0.58"/>
+          <path d="M8.5 13.5C12 8.2 15.2 7.5 18 11.5C20.8 15.5 24 14.2 27.5 8.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.35"/>
+        </svg>
+        <div>
+          <div class="brand-title">MELON AIR</div>
+          <div class="brand-sub">ZTE F50 · OpenWrt 25.12</div>
+        </div>
+      </div>
+
+      <div class="top-center num">
+        <span class="pill green">5G SA 在线</span>
+        <span>Model: ZTE F50 (T760)</span>
+        <span>·</span>
+        <span>192.168.77.1</span>
+        <span>·</span>
+        <span>36.8°C</span>
+      </div>
+
+      <div class="top-right">
+        <button class="search-trigger" onclick="openCmdPalette()">
+          <span>搜索设置、短信或问 AI…</span>
+          <span class="kbd">⌘K</span>
+        </button>
+        <button class="icon-btn" title="通知中心" onclick="openNotifDrawer()">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span class="bell-dot" id="bell-dot"></span>
+        </button>
+        <button class="btn sm" onclick="confirmAction('重启设备', '确认重启 ZTE F50 吗？所有连接将中断约 25 秒。', () => showToast('正在执行安全重启…'))">重启</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Desktop Sidebar -->
+      <aside class="sidebar">
+        <div class="nav-item active" data-page="overview" onclick="go('overview')">
+          <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z"/></svg><span>概览首页</span></div>
+        </div>
+        <div class="nav-item" data-page="sms" onclick="go('sms')">
+          <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>短信与远程推送</span></div>
+          <span class="badge num" id="nav-sms-badge">2</span>
+        </div>
+        <div class="nav-item" data-page="clash" onclick="go('clash')">
+          <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Clash 代理中心</span></div>
+        </div>
+        <div class="nav-item" data-page="cellular" onclick="go('cellular')">
+          <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg><span>移动蜂窝与射频</span></div>
+        </div>
+        <div class="nav-item" data-page="wifi" onclick="go('wifi')">
+          <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg><span>无线 · 终端 · USB</span></div>
+        </div>
+
+        <div class="sidebar-foot">
+          <div class="nav-item" onclick="confirmAction('切回原厂 Android', '下次启动将进入 Slot A (Android B09) 并重启。', () => showToast('已设置下次启动 Slot A (Android)'))">
+            <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 2.1l4 4-4 4"/><path d="M3 12.2v-2a4 4 0 0 1 4-4h14"/><path d="M7 21.9l-4-4 4-4"/><path d="M21 11.8v2a4 4 0 0 1-4 4H3"/></svg><span>切回 Android</span></div>
+          </div>
+          <div class="nav-item" data-page="settings" onclick="go('settings')">
+            <div class="nav-l"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 9H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9"/></svg><span>系统与原生 LuCI</span></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Viewport -->
+      <main class="main">
+
+        <!-- ==================== 1. OVERVIEW ==================== -->
+        <section class="page active" id="page-overview">
+          <div class="card hero-flex">
+            <div>
+              <div class="speed-head num">
+                <span style="font-size:15px;font-weight:600;color:var(--ink-2)">总流量速率：</span>
+                <span class="speed-dl" id="live-dl">↓ 318.4 Mbps</span>
+                <span class="speed-ul" id="live-ul">↑ 64.2 Mbps</span>
+              </div>
+              <div class="wave-wrap" id="wave-box"></div>
+            </div>
+            <div class="topo-panel num">
+              <div class="topo-meta">
+                <span>剩余流量 <b>142.6 GB</b></span>
+                <span>在线 <b id="ov-client-cnt">4 台</b></span>
+                <span>运行 <b>3天 14小时</b></span>
+              </div>
+              <div class="topo-nodes">
+                <div class="topo-node"><div class="topo-ico">5G</div><span>5G SA n78</span></div>
+                <div class="topo-line"></div>
+                <div class="topo-node"><div class="topo-ico" style="background:var(--brand-soft);border-color:rgba(16,185,129,0.3)">F50</div><span>Melon Air</span></div>
+                <div class="topo-line"></div>
+                <div class="topo-node"><div class="topo-ico" id="topo-cnt">4台</div><span>已连设备</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-hd">
+                <span class="card-title">5G 蜂窝与无线热点</span>
+                <button class="btn sm" onclick="go('wifi')">热点设置 →</button>
+              </div>
+              <div class="toggle-row">
+                <div class="toggle-l"><div class="toggle-ico">5G</div><div><div class="toggle-name">5G SA · 中国联通</div><div class="toggle-sub num">NR n78 · 100 MHz · IPV4V6</div></div></div>
+                <button class="switch on" onclick="toggleSwitch(this, '5G 蜂窝数据')"></button>
+              </div>
+              <div class="toggle-row">
+                <div class="toggle-l"><div class="toggle-ico">Wi</div><div><div class="toggle-name" id="ov-ssid">Melon_Air_5G</div><div class="toggle-sub num" id="ov-band">5 GHz · WPA2 · 信道 149 (80 MHz)</div></div></div>
+                <div class="toggle-r">
+                  <button class="icon-btn" title="扫码连 Wi-Fi" onclick="openQrModal()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"/></svg></button>
+                  <button class="switch on" onclick="toggleSwitch(this, 'Wi-Fi 热点')"></button>
+                </div>
+              </div>
+              <div class="toggle-row">
+                <div class="toggle-l"><div class="toggle-ico">USB</div><div><div class="toggle-name">USB 网络共享</div><div class="toggle-sub num">MacBook Pro · 480 Mbps (USB 2.0)</div></div></div>
+                <span class="pill green">已连接</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd"><span class="card-title">系统资源</span><span class="card-sub num">CPU 36.8°C · 基带 33.6°C</span></div>
+              <div class="rings-grid num" id="rings-grid"></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-hd">
+                <span class="card-title">已连接终端 <span class="pill gray num" id="ov-tbl-cnt">4</span></span>
+                <button class="btn sm" onclick="go('wifi', 'clients')">限速与黑白名单 →</button>
+              </div>
+              <table class="clean-tbl num">
+                <thead><tr><th>设备</th><th>接口</th><th>IP 地址</th><th>实时速率</th><th>限速 / 分流</th></tr></thead>
+                <tbody id="ov-clients"></tbody>
+              </table>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <span class="card-title">快捷功能与最新验证码</span>
+                <span class="pill green" style="font-size:11px">Bark & 飞书已开启</span>
+              </div>
+              <div class="otp-strip">
+                <div style="display:flex;align-items:center;gap:10px">
+                  <span style="font-size:12px;color:var(--muted)">10655010189</span>
+                  <span class="otp-code" id="ov-otp-code">849201</span>
+                </div>
+                <button class="btn primary sm" onclick="copyOtp(document.getElementById('ov-otp-code').textContent)">一键复制</button>
+              </div>
+              <div class="quick-grid">
+                <button class="q-tile" onclick="go('clash')"><div><b>Clash (Mihomo)</b><span class="num" id="ov-clash-sub" style="color:var(--brand-dark)">🇭🇰 香港 BGP 01 · 38ms</span></div></button>
+                <button class="q-tile" onclick="go('wifi', 'usb')"><div><b>Vine WireGuard</b><span class="num" style="color:var(--brand-dark)">10.66.0.50 已连</span></div></button>
+                <button class="q-tile" onclick="go('cellular')"><div><b>频段锁定</b><span class="num" id="ov-band-sub">NR n78 · 自动</span></div></button>
+                <button class="q-tile" onclick="go('sms')"><div><b>短信收件箱</b><span class="num">共 18 条 · 转发开</span></div></button>
+                <button class="q-tile" onclick="openAiDrawer()"><div><b>✦ AI 一键诊断</b><span>按需云端排障</span></div></button>
+                <button class="q-tile" onclick="confirmAction('切回 Android', '下次启动将切回 Slot A 原厂 Android B09 并重启。', () => showToast('已设置下次启动 Android'))"><div><b>切回 Android</b><span>Slot A 备用</span></div></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 2. SMS & REMOTE PUSH (FULL-WIDTH 2-COL TABS) ==================== -->
+        <section class="page" id="page-sms">
+          <div class="page-tabs">
+            <div class="tab-strip" data-tabgroup="sms">
+              <button class="tab-btn active" onclick="switchTab('sms', 'inbox', this)">💬 短信收件箱 <span class="badge num" id="tab-sms-badge" style="font-size:10px">2</span></button>
+              <button class="tab-btn" onclick="switchTab('sms', 'push', this)">📡 远程推送与日志</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;padding-bottom:6px">
+              <span class="card-sub num">SIM 空间占用 1 / 50</span>
+              <button class="btn sm" onclick="showToast('正在后台同步 SIM 卡短信 (AT+CMGL)…')">同步 SIM</button>
+              <button class="btn primary sm" onclick="simulateIncomingOtp()">+ 模拟来信</button>
+            </div>
+          </div>
+
+          <!-- SMS Tab 1: Full-width 2-column IM Inbox -->
+          <div class="tab-pane active" data-tabpane="sms:inbox">
+            <div class="sms-full-shell">
+              <div class="sms-left">
+                <input class="input" id="sms-search" placeholder="搜索号码、关键词或验证码…" oninput="renderSmsList()" />
+                <div class="seg" style="width:100%;display:grid;grid-template-columns:1fr 1fr">
+                  <button class="active" onclick="setSmsFilter('all', this)">全部会话</button>
+                  <button onclick="setSmsFilter('otp', this)">仅含验证码</button>
+                </div>
+                <div class="conv-list" id="conv-list"></div>
+              </div>
+
+              <div class="sms-right">
+                <div class="chat-hd">
+                  <div>
+                    <div style="font-size:15.5px;font-weight:700" id="chat-peer">10655010189 · 中国联通服务台</div>
+                    <div style="font-size:12px;color:var(--muted);margin-top:2px">PDU UCS-2 长短信自动拼接 · 已安全落盘至 /etc/mu300/sms-pool</div>
+                  </div>
+                  <div style="display:flex;gap:8px">
+                    <button class="btn sm" onclick="openAiDrawer('sms')">✦ AI 解析账单</button>
+                    <button class="btn sm" onclick="switchTabByName('sms', 'push')">远程转发设置 →</button>
+                  </div>
+                </div>
+                <div class="bubbles" id="chat-bubbles"></div>
+                <div class="chip-row">
+                  <span class="chip" onclick="fillSms('CXLL')">CXLL 查流量</span>
+                  <span class="chip" onclick="fillSms('CXYE')">CXYE 查余额</span>
+                  <span class="chip" onclick="showToast('已发送 USSD *101#，等待运营商回显…')">USSD *101#</span>
+                </div>
+                <div class="compose">
+                  <input class="input" id="sms-input" placeholder="输入回复内容或运营商指令（Enter 发送）…" onkeydown="if(event.key==='Enter')sendSms()" />
+                  <button class="btn primary" style="padding:0 22px" onclick="sendSms()">发送短信</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SMS Tab 2: Full-width 2-column Remote Push & Logs -->
+          <div class="tab-pane" data-tabpane="sms:push">
+            <div class="push-full-shell">
+              <div class="push-col-l">
+                <div class="card-hd" style="margin:0">
+                  <span class="card-title">远程实时推送通道 (mu300-sms-forward)</span>
+                  <span class="pill green">守护进程运行中</span>
+                </div>
+                <div class="grid-3" id="fwd-presets"></div>
+                <div>
+                  <label class="field-lbl">Webhook 地址（0600 仅 root 权限存储，保存后永不回显明文）</label>
+                  <input class="input num" value="已保存：https://open.feishu.cn/... (响应校验 code=0)" readonly />
+                </div>
+                <div>
+                  <label class="field-lbl">自定义推送消息模板（支持 {sender} {time} {text} {device} {sim}）</label>
+                  <textarea class="input num" rows="3">{"msg_type":"text","content":{"text":"🍈 [Melon Air F50]\n发件人: {sender}\n时间: {time}\n内容: {text}"}}</textarea>
+                </div>
+                <div class="toggle-row" style="padding:8px 0">
+                  <div><div class="toggle-name">未接来电同步推送 (AT+CLCC)</div><div class="toggle-sub">监听来电与未接提醒并同步推送至手机</div></div>
+                  <button class="switch on" onclick="toggleSwitch(this, '未接来电同步推送')"></button>
+                </div>
+                <div style="display:flex;gap:10px;margin-top:auto">
+                  <button class="btn primary" onclick="showToast('已保存转发规则至 /etc/mu300/sms-forward.conf (0600)')">保存转发配置</button>
+                  <button class="btn" onclick="sendTestPush()">⚡ 发送测试通知</button>
+                </div>
+              </div>
+
+              <div class="push-col-r">
+                <div class="card-hd" style="margin:0">
+                  <span class="card-title">最近推送投递日志</span>
+                  <button class="btn sm" onclick="state.fwdLogs=[];renderFwd();showToast('已清空内存日志')">清空日志</button>
+                </div>
+                <div id="fwd-logs" style="display:flex;flex-direction:column;gap:8px;font-size:12.5px" class="num"></div>
+                <div class="card" style="margin-top:auto;padding:14px 16px">
+                  <div style="font-size:13px;font-weight:700;margin-bottom:6px">双向远程直连入口（Vine WireGuard）</div>
+                  <div style="font-size:12px;color:var(--muted);line-height:1.6">
+                    外出无需公网 IP，连入你的 WireGuard 内网即可直接访问 <code style="font-family:monospace">http://10.66.0.50</code> 翻看完整历史短信、发短信与锁频。
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 3. CLASH (MIHOMO) WITH TABS, FLAGS, TRAFFIC & IMPORT ==================== -->
+        <section class="page" id="page-clash">
+          <div class="page-tabs">
+            <div class="tab-strip" data-tabgroup="clash">
+              <button class="tab-btn active" onclick="switchTab('clash', 'nodes', this)">🚀 节点与代理流量</button>
+              <button class="tab-btn" onclick="switchTab('clash', 'subs', this)">📦 机场订阅导入 <span class="pill gray num" id="sub-cnt-pill" style="font-size:10.5px;padding:1px 7px">2</span></button>
+              <button class="tab-btn" onclick="switchTab('clash', 'rules', this)">🛡️ 分流白名单与日志</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;padding-bottom:6px">
+              <div class="seg">
+                <button class="active" onclick="setClashMode('规则分流 (Rule)', this)">规则 Rule</button>
+                <button onclick="setClashMode('全局代理 (Global)', this)">全局 Global</button>
+                <button onclick="setClashMode('直连 (Direct)', this)">直连 Direct</button>
+              </div>
+              <span class="pill green">Mihomo 运行中</span>
+              <span class="pill gray num">RAM 86 MB / 1.47 GB</span>
+            </div>
+          </div>
+
+          <!-- Clash Tab 1: Proxy Traffic Chart + Flagged Nodes -->
+          <div class="tab-pane active" data-tabpane="clash:nodes">
+            <!-- Proxy Traffic Waveform Card -->
+            <div class="card hero-flex">
+              <div>
+                <div class="speed-head num">
+                  <span style="font-size:14.5px;font-weight:650">代理隧道实时流量 (Mihomo TUN)：</span>
+                  <span class="speed-dl" id="proxy-dl">↓ 186.2 Mbps</span>
+                  <span class="speed-ul" id="proxy-ul">↑ 24.8 Mbps</span>
+                </div>
+                <div class="wave-wrap" id="proxy-wave-box" style="height:82px"></div>
+              </div>
+              <div class="topo-panel num" style="gap:10px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <span class="pill blue">出口 IP: 103.214.xx.xx (🇭🇰 香港)</span>
+                  <button class="btn sm" onclick="showToast('已在新窗口打开 Metacubexd 面板 (192.168.77.1:9090/ui)')">外部面板 →</button>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px">
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--surface-soft)">
+                    <div style="color:var(--muted);font-size:11px">今日代理下载</div><b>18.4 GB</b>
+                  </div>
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--surface-soft)">
+                    <div style="color:var(--muted);font-size:11px">今日代理上传</div><b>2.1 GB</b>
+                  </div>
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--surface-soft)">
+                    <div style="color:var(--muted);font-size:11px">活跃代理连接</div><b>42 条</b>
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+                  <span>Google <b style="color:var(--brand-dark)">42ms</b> · GitHub <b style="color:var(--brand-dark)">58ms</b> · OpenAI <b style="color:var(--brand-dark)">76ms</b></span>
+                  <span style="display:inline-flex;align-items:center;gap:6px;color:var(--muted)">Kill Switch <button class="switch" style="transform:scale(.85)" onclick="toggleKillSwitch(this)"></button></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Proxy Groups & Flagged Nodes -->
+            <div class="card">
+              <div class="card-hd">
+                <div class="chip-row" style="margin:0" id="clash-groups">
+                  <span class="chip active" onclick="selectGroup('Proxy', this)">🚀 节点选择</span>
+                  <span class="chip" onclick="selectGroup('AI', this)">🤖 AI 专线</span>
+                  <span class="chip" onclick="selectGroup('Stream', this)">🎬 流媒体</span>
+                  <span class="chip" onclick="selectGroup('TG', this)">📲 Telegram</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <span class="card-sub" id="clash-active-label">当前选中：🇭🇰 香港 BGP 01</span>
+                  <button class="btn primary sm" id="btn-latency" onclick="runLatencyTest()">⚡ 一键并发测速</button>
+                </div>
+              </div>
+              <div class="grid-3" id="clash-nodes"></div>
+            </div>
+          </div>
+
+          <!-- Clash Tab 2: Airport Subscription Import & Management -->
+          <div class="tab-pane" data-tabpane="clash:subs">
+            <div class="card">
+              <div class="card-hd">
+                <span class="card-title">导入新机场订阅（支持 Clash / Mihomo YAML 链接或本地文件）</span>
+                <button class="btn sm" onclick="showToast('已打开本地 YAML 配置文件选择器（上传至 /tmp/mu300-vpn-upload）')">📁 上传本地 YAML</button>
+              </div>
+              <div style="display:grid;grid-template-columns:180px 1fr 140px auto;gap:10px;align-items:end">
+                <div>
+                  <label class="field-lbl">订阅名称</label>
+                  <input class="input" id="sub-name-in" placeholder="如：甜瓜专线" />
+                </div>
+                <div>
+                  <label class="field-lbl">机场订阅链接 (URL 脱敏加密保存)</label>
+                  <input class="input" id="sub-url-in" placeholder="https://example.com/api/v1/client/subscribe?token=..." />
+                </div>
+                <div>
+                  <label class="field-lbl">自动更新周期</label>
+                  <select class="select" id="sub-interval-in">
+                    <option value="每 12 小时">每 12 小时</option>
+                    <option value="每天自动" selected>每天自动</option>
+                    <option value="仅手动">仅手动</option>
+                  </select>
+                </div>
+                <button class="btn primary" style="height:36px" onclick="importSubscription()">+ 导入并拉取</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <span class="card-title">已导入订阅列表</span>
+                <button class="btn sm" onclick="showToast('正在并发拉取全部订阅并刷新节点与余量…')">↻ 全部立即更新</button>
+              </div>
+              <div id="sub-list" style="display:flex;flex-direction:column;gap:14px"></div>
+            </div>
+          </div>
+
+          <!-- Clash Tab 3: Bypass Whitelist & Logs -->
+          <div class="tab-pane" data-tabpane="clash:rules">
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-hd"><span class="card-title">局域网设备直连白名单</span><span class="card-sub">勾选后该设备流量直接走 5G 不消耗机场流量</span></div>
+                <div id="bypass-list"></div>
+              </div>
+              <div class="card">
+                <div class="card-hd"><span class="card-title">Mihomo 内核运行日志</span><button class="btn sm" onclick="showToast('已刷新最新 50 行内核日志')">刷新</button></div>
+                <div class="num" style="font-family:monospace;font-size:12px;line-height:1.7;background:var(--surface-soft);padding:12px;border-radius:10px;color:var(--ink-2)">
+                  <div>[10:18:02] INFO [TCP] 192.168.77.17:52144 --> api.github.com:443 match DomainSuffix using 🇭🇰 香港 BGP 01</div>
+                  <div>[10:18:04] INFO [TCP] 192.168.77.108:61002 --> claude.ai:443 match RuleSet(AI) using 🇺🇸 美国硅谷 AI 01</div>
+                  <div>[10:18:09] INFO [UDP] 192.168.77.129:44120 --> bilibili.com:443 match DeviceBypass using DIRECT</div>
+                  <div>[10:18:15] INFO [SUB] Airport Pro updated: 42 proxies, 184.2 GB remaining</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 4. 5G CELLULAR & RF (WITH PAGE TABS) ==================== -->
+        <section class="page" id="page-cellular">
+          <div class="page-tabs">
+            <div class="tab-strip" data-tabgroup="cellular">
+              <button class="tab-btn active" onclick="switchTab('cellular', 'lock', this)">📡 制式与频段锁定</button>
+              <button class="tab-btn" onclick="switchTab('cellular', 'quota', this)">📊 流量配额与 APN / TTL</button>
+              <button class="tab-btn" onclick="switchTab('cellular', 'neigh', this)">📍 邻区基站扫描</button>
+            </div>
+            <span class="pill green num" style="margin-bottom:6px">5G SA · NR n78 · -76 dBm</span>
+          </div>
+
+          <div class="tab-pane active" data-tabpane="cellular:lock">
+            <div class="card">
+              <div class="card-hd"><span class="card-title">网络偏好制式与频段锁定（持久化开机自动重放）</span></div>
+              <div style="margin-bottom:16px">
+                <label class="field-lbl">网络制式</label>
+                <div class="seg">
+                  <button onclick="setRatMode('自动', this)">自动</button>
+                  <button class="active" onclick="setRatMode('5G SA', this)">5G SA</button>
+                  <button onclick="setRatMode('5G NSA', this)">5G NSA</button>
+                  <button onclick="setRatMode('仅 4G', this)">仅 4G</button>
+                </div>
+              </div>
+              <label class="field-lbl">NR 5G / LTE 频段勾选</label>
+              <div class="chip-row" id="band-chips">
+                <span class="chip active" onclick="this.classList.toggle('active')">NR n78 (3.5GHz)</span>
+                <span class="chip" onclick="this.classList.toggle('active')">NR n41 (2.6GHz)</span>
+                <span class="chip" onclick="this.classList.toggle('active')">NR n28 (700MHz)</span>
+                <span class="chip" onclick="this.classList.toggle('active')">NR n1 (2.1GHz)</span>
+                <span class="chip" onclick="this.classList.toggle('active')">LTE B3</span>
+                <span class="chip" onclick="this.classList.toggle('active')">LTE B1</span>
+                <span class="chip" onclick="this.classList.toggle('active')">LTE B8</span>
+              </div>
+              <div style="display:flex;gap:10px;margin-top:16px">
+                <button class="btn primary" onclick="applyBandLock()">应用并持久化锁频</button>
+                <button class="btn" onclick="resetBands()">恢复自动全频段</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-pane" data-tabpane="cellular:quota">
+            <div class="card">
+              <div class="card-hd"><span class="card-title">周期流量配额、APN 与 TTL 伪装</span><span class="pill green">TTL 64 已启用</span></div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">月度流量配额 (每月 1 日重置)</div><div class="toggle-sub num">已用 57.4 GB / 200 GB（剩余 142.6 GB）</div></div>
+                <span class="pill green num">28.7%</span>
+              </div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">超额自动断开移动数据</div><div class="toggle-sub">达到 100% 配额时自动保护防扣费</div></div>
+                <button class="switch on" onclick="toggleSwitch(this, '超额断网保护')"></button>
+              </div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">出站 TTL 固定伪装 (64)</div><div class="toggle-sub">防止部分运营商识别热点共享进行限速</div></div>
+                <button class="switch on" onclick="toggleSwitch(this, 'TTL 伪装')"></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-pane" data-tabpane="cellular:neigh">
+            <div class="card">
+              <div class="card-hd"><span class="card-title">周边邻区基站扫描</span><button class="btn sm" onclick="showToast('已刷新周边基站扫描结果')">↻ 重新扫描</button></div>
+              <table class="clean-tbl num">
+                <thead><tr><th>制式 / 频段</th><th>PCI</th><th>频点 ARFCN</th><th>RSRP</th><th>SINR</th><th>操作</th></tr></thead>
+                <tbody>
+                  <tr><td><b>NR n78</b> <span class="pill green" style="font-size:10.5px;padding:1px 6px">主服务</span></td><td>501</td><td>627264</td><td style="color:var(--brand-dark);font-weight:700">-76.0 dBm</td><td>24.5 dB</td><td><button class="btn sm" disabled>当前服务</button></td></tr>
+                  <tr><td>NR n78</td><td>318</td><td>627264</td><td>-88.4 dBm</td><td>16.2 dB</td><td><button class="btn sm" onclick="confirmAction('锁定小区 PCI 318', '将触发基带重启 (SFUN)，网络中断约 30 秒。', () => showToast('已在后台锁定小区 PCI 318'))">锁定此小区</button></td></tr>
+                  <tr><td>LTE B3</td><td>142</td><td>1650</td><td>-82.1 dBm</td><td>19.0 dB</td><td><button class="btn sm" onclick="confirmAction('锁定小区 PCI 142', '将触发基带重启 (SFUN)，网络中断约 30 秒。', () => showToast('已在后台锁定小区 PCI 142'))">锁定此小区</button></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 5. WI-FI, CLIENTS (QoS + ACL) & USB/VINE (WITH PAGE TABS) ==================== -->
+        <section class="page" id="page-wifi">
+          <div class="page-tabs">
+            <div class="tab-strip" data-tabgroup="wifi">
+              <button class="tab-btn active" onclick="switchTab('wifi', 'hotspot', this)">📶 无线热点设置</button>
+              <button class="tab-btn" onclick="switchTab('wifi', 'clients', this)">💻 终端限速与黑白名单 <span class="pill gray num" id="tab-client-cnt" style="font-size:10.5px;padding:1px 7px">4</span></button>
+              <button class="tab-btn" onclick="switchTab('wifi', 'usb', this)">🔌 USB 协议与 Vine 组网</button>
+            </div>
+            <span class="pill green num" style="margin-bottom:6px">5 GHz 运行中 · Vine 10.66.0.50</span>
+          </div>
+
+          <!-- Wi-Fi Tab 1: Full Hotspot Customization (SSID, Password, Hidden SSID, Band, Channel, QR) -->
+          <div class="tab-pane active" data-tabpane="wifi:hotspot">
+            <div class="grid-2" style="grid-template-columns:1.5fr 1fr">
+              <div class="card">
+                <div class="card-hd"><span class="card-title">无线热点基础与安全设置</span><span class="card-sub">F50 单频硬件（5GHz / 2.4GHz 二选一）</span></div>
+                <div style="margin-bottom:14px">
+                  <label class="field-lbl">工作频段</label>
+                  <div class="seg">
+                    <button class="active" onclick="switchWifiBand('5 GHz', this)">5 GHz 高速 (80 MHz)</button>
+                    <button onclick="switchWifiBand('2.4 GHz', this)">2.4 GHz 穿墙 (20 MHz)</button>
+                  </div>
+                </div>
+                <div class="grid-2" style="margin-bottom:14px">
+                  <div>
+                    <label class="field-lbl">无线名称 (SSID 自定义)</label>
+                    <input class="input" id="wifi-ssid-in" value="Melon_Air_5G" oninput="syncWifiPreview()" />
+                  </div>
+                  <div>
+                    <label class="field-lbl">Wi-Fi 连接密码 (WPA2-PSK)</label>
+                    <div style="display:flex;gap:6px">
+                      <input class="input num" id="wifi-pwd-in" type="password" value="melon2026air" />
+                      <button class="btn sm" onclick="togglePwdVis()">显示</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="grid-2" style="margin-bottom:14px">
+                  <div>
+                    <label class="field-lbl">无线信道</label>
+                    <select class="select" id="wifi-ch-in">
+                      <option value="149 (推荐无DFS)">信道 149（5GHz 推荐 · 无 DFS）</option>
+                      <option value="36">信道 36</option>
+                      <option value="44">信道 44</option>
+                      <option value="自动">自动选择</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="field-lbl">国家码</label>
+                    <select class="select">
+                      <option selected>CN (中国)</option>
+                      <option>US (美国)</option>
+                      <option>JP (日本)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="toggle-row" style="margin-bottom:14px">
+                  <div>
+                    <div class="toggle-name">隐藏无线网络 (Hidden SSID)</div>
+                    <div class="toggle-sub">开启后附近设备搜不到热点名，需手动输入名称连接</div>
+                  </div>
+                  <button class="switch" id="wifi-hidden-sw" onclick="toggleWifiHidden(this)"></button>
+                </div>
+                <button class="btn primary" onclick="saveWifi()">保存并应用热点设置</button>
+              </div>
+
+              <div class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center">
+                <div style="font-size:14px;font-weight:700;margin-bottom:4px">扫码快速连接热点</div>
+                <div style="font-size:12px;color:var(--muted);margin-bottom:16px" id="wifi-qr-caption">Melon_Air_5G · WPA2-PSK · 公开可见</div>
+                <div style="width:176px;height:176px;padding:14px;border-radius:14px;border:1px solid var(--line);background:#fff;display:flex;align-items:center;justify-content:center;margin-bottom:14px">
+                  <svg viewBox="0 0 21 21" width="144" height="144" fill="#0f172a">
+                    <path d="M0,0h7v7H0z M1,1v5h5V1z M2,2h3v3H2z M14,0h7v7h-7z M15,1v5h5V1z M16,2h3v3h-3z M0,14h7v7H0z M1,15v5h5v-5z M2,16h3v3H2z M9,1h2v2H9z M9,5h3v2H9z M1,9h2v2H1z M5,9h4v2H5z M11,9h2v4h-2z M15,9h2v2h-2z M19,9h2v4h-2z M9,13h2v3H9z M13,14h4v2h-4z M9,18h3v3H9z M15,18h2v3h-2z M19,17h2v4h-2z"/>
+                  </svg>
+                </div>
+                <span class="card-sub">手机相机扫码即可免输密码连入</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Wi-Fi Tab 2: Clients + Per-Device Speed Limit + MAC Allow/Deny List -->
+          <div class="tab-pane" data-tabpane="wifi:clients">
+            <div class="card">
+              <div class="card-hd">
+                <span class="card-title">在线接入设备管理（支持单设备限速、分流与一键踢出拉黑）</span>
+                <span class="card-sub num" id="acl-status-hint">当前接入策略：黑名单模式</span>
+              </div>
+              <table class="clean-tbl num">
+                <thead><tr><th>设备名称</th><th>接口</th><th>IP / MAC 地址</th><th>当前速率</th><th>单设备限速 (QoS)</th><th>Clash 绕过</th><th>操作</th></tr></thead>
+                <tbody id="wifi-clients"></tbody>
+              </table>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <div style="display:flex;align-items:center;gap:12px">
+                  <span class="card-title">接入访问控制（MAC 黑白名单）</span>
+                  <div class="seg" id="acl-mode-seg">
+                    <button onclick="setAclMode('off', this)">关闭</button>
+                    <button class="active" onclick="setAclMode('blacklist', this)">黑名单（禁止接入）</button>
+                    <button onclick="setAclMode('whitelist', this)">白名单（仅允许接入）</button>
+                  </div>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;margin-bottom:14px">
+                <input class="input" id="acl-name-in" placeholder="设备备注名（如：陌生手机）" />
+                <input class="input num" id="acl-mac-in" placeholder="MAC 地址，如 AA:BB:CC:11:22:33" />
+                <button class="btn primary" style="white-space:nowrap" onclick="addAclEntry()">+ 添加到当前名单</button>
+              </div>
+              <table class="clean-tbl num">
+                <thead><tr><th>备注名</th><th>MAC 地址</th><th>规则类型</th><th>添加时间</th><th>操作</th></tr></thead>
+                <tbody id="acl-table"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Wi-Fi Tab 3: USB & Vine WireGuard -->
+          <div class="tab-pane" data-tabpane="wifi:usb">
+            <div class="card">
+              <div class="card-hd"><span class="card-title">USB 共享协议与 Vine WireGuard 内网隧道</span><span class="pill green num">10.66.0.50</span></div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">USB 网卡协议</div><div class="toggle-sub">当前协商：USB 2.0 · 480 Mbps（建议更换 USB 3.0 线缆解锁 10 Gbps）</div></div>
+                <div class="seg">
+                  <button class="active" onclick="setUsbProto('NCM', this)">NCM</button>
+                  <button onclick="setUsbProto('RNDIS', this)">RNDIS</button>
+                  <button onclick="setUsbProto('ECM', this)">ECM</button>
+                </div>
+              </div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">Vine WireGuard 异地组网</div><div class="toggle-sub num">最近握手 12 秒前 · 内网 IP 10.66.0.50 · 后台零公网暴露</div></div>
+                <button class="btn sm" onclick="showToast('WireGuard 隧道已重新握手 (10.66.0.50)')">重新握手</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 6. SYSTEM & SETTINGS ==================== -->
+        <section class="page" id="page-settings">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-hd"><span class="card-title">硬件温控与灯光</span><span class="pill green num">T760 · 36.8°C</span></div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">CPU 温控性能档位</div><div class="toggle-sub">仅调整频率上限，不改电压保安全</div></div>
+                <div class="seg">
+                  <button onclick="setCpuProfile('省电', this)">省电</button>
+                  <button class="active" onclick="setCpuProfile('均衡', this)">均衡</button>
+                  <button onclick="setCpuProfile('性能', this)">性能</button>
+                </div>
+              </div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">机身指示灯自动熄灭</div><div class="toggle-sub">无操作 60 秒后熄灯防夜间刺眼</div></div>
+                <button class="switch on" onclick="toggleSwitch(this, '指示灯自动熄灭')"></button>
+              </div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">AI 云端诊断助手 (可选 Opt-in)</div><div class="toggle-sub">调用云端轻量 API，零本地内存开销</div></div>
+                <button class="btn sm" onclick="openAiDrawer()">✦ 打开诊断抽屉</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd"><span class="card-title">双系统槽位与高级维护</span><span class="pill gray">Slot B · OpenWrt</span></div>
+              <div class="toggle-row">
+                <div><div class="toggle-name">双系统切换</div><div class="toggle-sub">Slot A 完整保留原厂 Android B09</div></div>
+                <div style="display:flex;gap:8px">
+                  <button class="btn sm danger" onclick="confirmAction('切回 Android', '设备将重启进入 Slot A 原厂 Android B09。', () => showToast('已切换启动槽位至 Android'))">切回 Android</button>
+                  <button class="btn sm" onclick="showToast('已锁定 Linux 槽位（取消自动回退）')">锁定 Linux</button>
+                </div>
+              </div>
+              <div class="quick-grid" style="margin-top:12px">
+                <button class="q-tile" onclick="showToast('打开 Web 终端 (ttyd · 一次性 Token 鉴权)')"><div><b>Web 终端</b><span>ttyd Root Shell</span></div></button>
+                <button class="q-tile" onclick="showToast('打开受保护的 AT 指令终端')"><div><b>AT 指令台</b><span>基带底层调试</span></div></button>
+                <button class="q-tile" onclick="showToast('已导出加密配置备份包 (.tar.gz.enc)')"><div><b>加密备份</b><span>导出 / 恢复配置</span></div></button>
+                <button class="q-tile" onclick="showToast('当前已是最新版本 v2026.12.21.1')"><div><b>固件更新</b><span>在线 / 离线升级</span></div></button>
+                <button class="q-tile" onclick="showToast('正在跳转原生 LuCI 完整管理后台…')"><div><b>原生 LuCI</b><span>高级防火墙/接口</span></div></button>
+                <button class="q-tile" onclick="openNotifDrawer()"><div><b>系统事件日志</b><span>查看最近告警</span></div></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Drawers & Modals -->
+  <div class="overlay" id="notif-overlay" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="drawer">
+      <div class="card-hd" style="margin:0;padding-bottom:12px;border-bottom:1px solid var(--line)">
+        <span class="card-title">通知中心 (L3)</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn sm" onclick="clearNotifs()">全部已读</button>
+          <button class="btn sm" onclick="document.getElementById('notif-overlay').classList.remove('open')">关闭</button>
+        </div>
+      </div>
+      <div id="notif-list" style="display:flex;flex-direction:column;gap:10px"></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="ai-overlay" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="drawer">
+      <div class="card-hd" style="margin:0;padding-bottom:12px;border-bottom:1px solid var(--line)">
+        <span class="card-title">✦ AI 网络诊断与助手</span>
+        <span class="pill gray" style="font-size:11px">云端轻量 API · 人工确认</span>
+      </div>
+      <div id="ai-body" style="display:flex;flex-direction:column;gap:12px;flex:1;font-size:13px"></div>
+      <div class="compose">
+        <input class="input" id="ai-input" placeholder="如：把 claude.ai 走美国节点 / 诊断网速慢…" onkeydown="if(event.key==='Enter')askAi()" />
+        <button class="btn primary" onclick="askAi()">发送</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="center-modal" id="cmd-modal" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="padding:14px">
+      <input class="input" id="cmd-input" placeholder="搜索页面、短信验证码，或输入问题调用 ✦ AI 诊断…" oninput="renderCmdList()" />
+      <div id="cmd-list" style="margin-top:10px;display:flex;flex-direction:column;gap:4px"></div>
+    </div>
+  </div>
+
+  <div class="center-modal" id="qr-modal" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="text-align:center;max-width:340px">
+      <h3 style="font-size:16px;margin-bottom:6px">扫码连接 Melon Air Wi-Fi</h3>
+      <p style="font-size:12.5px;color:var(--muted);margin-bottom:16px" id="qr-ssid">Melon_Air_5G · WPA2-PSK</p>
+      <div style="width:180px;height:180px;margin:0 auto 16px;padding:14px;border-radius:14px;border:1px solid var(--line);background:#fff;display:flex;align-items:center;justify-content:center">
+        <svg viewBox="0 0 21 21" width="150" height="150" fill="#0f172a">
+          <path d="M0,0h7v7H0z M1,1v5h5V1z M2,2h3v3H2z M14,0h7v7h-7z M15,1v5h5V1z M16,2h3v3h-3z M0,14h7v7H0z M1,15v5h5v-5z M2,16h3v3H2z M9,1h2v2H9z M9,5h3v2H9z M1,9h2v2H1z M5,9h4v2H5z M11,9h2v4h-2z M15,9h2v2h-2z M19,9h2v4h-2z M9,13h2v3H9z M13,14h4v2h-4z M9,18h3v3H9z M15,18h2v3h-2z M19,17h2v4h-2z"/>
+        </svg>
+      </div>
+      <button class="btn primary" style="width:100%" onclick="document.getElementById('qr-modal').classList.remove('open')">关闭</button>
+    </div>
+  </div>
+
+  <div class="center-modal" id="confirm-modal" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="max-width:390px">
+      <h3 id="cf-title" style="font-size:16px;margin-bottom:8px">确认操作</h3>
+      <p id="cf-msg" style="font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:18px"></p>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn" onclick="document.getElementById('confirm-modal').classList.remove('open')">取消</button>
+        <button class="btn primary" id="cf-ok">确认执行</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-host"></div>
+  <div id="banner-host"></div>
+
+<script>
+  const state = {
+    dlHist: [210, 248, 232, 286, 265, 312, 294, 356, 302, 288, 318],
+    ulHist: [38, 44, 41, 52, 48, 61, 55, 72, 58, 60, 64],
+    proxyDlHist: [110, 145, 132, 168, 152, 194, 178, 212, 180, 174, 186],
+    proxyUlHist: [14, 19, 17, 22, 20, 28, 24, 31, 22, 23, 25],
+    clients: [
+      { name: 'MacBook Pro', iface: 'USB', ip: '192.168.77.17', mac: '5C:7D:AE:8B:C3:3C', speed: '12.4 MB/s', limit: '0', bypass: false },
+      { name: 'iPhone 16 Pro', iface: '5GHz', ip: '192.168.77.108', mac: 'A4:83:E7:21:9C:01', speed: '1.2 MB/s', limit: '0', bypass: false },
+      { name: 'iPad Air', iface: '5GHz', ip: '192.168.77.115', mac: 'D0:81:7A:44:12:8E', speed: '4.5 MB/s', limit: '20', bypass: false },
+      { name: '车载主机', iface: '5GHz', ip: '192.168.77.129', mac: '9C:2E:A1:77:05:3F', speed: '0.3 MB/s', limit: '10', bypass: true }
+    ],
+    aclMode: 'blacklist',
+    aclList: [
+      { name: '未知访客安卓机', mac: '78:4F:43:9A:11:08', type: 'blacklist', added: '昨天 21:30' }
+    ],
+    smsFilter: 'all',
+    activePeer: '10655010189',
+    convs: [
+      {
+        peer: '10655010189', name: '中国联通服务台', unread: 1,
+        msgs: [
+          { dir: 'in', time: '昨天 19:20', text: '【中国联通】您尾号 8821 的副卡已接入 5G SA 网络，当前账期剩余流量 147.42GB。', pushed: '✓ 已推送至 Bark & 飞书' },
+          { dir: 'out', time: '今天 09:01', text: 'CXLL', pushed: '已送达' },
+          { dir: 'in', time: '今天 09:02', text: '【中国联通】您的登录验证码为 849201，5 分钟内有效，请勿泄露给他人。本机剩余通用流量 142.60GB。', otp: '849201', pushed: '✓ 0.4s 已转发至 Bark & 飞书' }
+        ]
+      },
+      {
+        peer: '106903290123', name: 'GitHub', unread: 1,
+        msgs: [{ dir: 'in', time: '昨天 22:14', text: '【GitHub】Your two-factor verification code is 592014.', otp: '592014', pushed: '✓ 已推送至 Bark' }]
+      },
+      {
+        peer: '10010', name: '联通账单提醒', unread: 0,
+        msgs: [{ dir: 'in', time: '周一 10:05', text: '尊敬的客户，您本月套餐内流量已使用 57.40GB，话费余额 68.50 元。', pushed: '✓ 已推送至 飞书' }]
+      }
+    ],
+    fwdPresets: [
+      { name: 'Bark (iOS)', on: true }, { name: '飞书机器人', on: true }, { name: '企业微信', on: false },
+      { name: '钉钉群助', on: false }, { name: 'Telegram', on: false }, { name: 'Server酱', on: false }
+    ],
+    fwdLogs: [
+      { time: '09:02:14', text: '10655010189 → Bark & 飞书', status: 'HTTP 200 (code=0)', ok: true },
+      { time: '08:55:01', text: '测试通知 → Bark & 飞书', status: 'HTTP 200 (code=0)', ok: true }
+    ],
+    clashGroup: 'Proxy',
+    clashSelected: { Proxy: '香港 BGP 01', AI: '美国硅谷 AI 01', Stream: '新加坡流媒体 02', TG: '日本东京 IIJ 02' },
+    clashNodes: {
+      Proxy: [
+        { cc: 'HK', flag: '🇭🇰', name: '香港 BGP 01', ms: 38 }, { cc: 'TW', flag: 'TW', name: '台湾中华 02', ms: 52 },
+        { cc: 'JP', flag: '🇯🇵', name: '日本东京 IIJ 02', ms: 64 }, { cc: 'SG', flag: '🇸🇬', name: '新加坡 03', ms: 79 },
+        { cc: 'US', flag: '🇺🇸', name: '美国硅谷 AI 01', ms: 148 }, { cc: 'GB', flag: '🇬🇧', name: '英国伦敦 01', ms: 186 },
+        { cc: 'HK', flag: '🇭🇰', name: '香港原生 IEPL', ms: 32 }, { cc: 'KR', flag: '🇰🇷', name: '韩国首尔 01', ms: 71 },
+        { cc: 'JP', flag: '🇯🇵', name: '日本 SoftBank', ms: -1 }
+      ],
+      AI: [
+        { cc: 'US', flag: '🇺🇸', name: '美国硅谷 AI 01', ms: 142 }, { cc: 'JP', flag: '🇯🇵', name: '日本东京原生 01', ms: 68 }, { cc: 'SG', flag: '🇸🇬', name: '新加坡原生 01', ms: 84 }
+      ],
+      Stream: [
+        { cc: 'SG', flag: '🇸🇬', name: '新加坡流媒体 02', ms: 76 }, { cc: 'HK', flag: '🇭🇰', name: '香港解锁 03', ms: 44 }, { cc: 'TW', flag: 'TW', name: '台湾动画疯 01', ms: 58 }
+      ],
+      TG: [
+        { cc: 'JP', flag: '🇯🇵', name: '日本东京 IIJ 02', ms: 64 }, { cc: 'HK', flag: '🇭🇰', name: '香港 BGP 01', ms: 38 }, { cc: 'SG', flag: '🇸🇬', name: '新加坡 03', ms: 79 }
+      ]
+    },
+    subs: [
+      { id: 1, name: 'Airport Pro (主力订阅)', urlHint: 'https://sub.airport-pro.example/...', active: true, nodes: 42, left: 184, total: 300, exp: '2027-06', interval: '每天自动' },
+      { id: 2, name: 'Backup Sub (备用专线)', urlHint: 'https://sub.backup-net.example/...', active: false, nodes: 18, left: 92, total: 120, exp: '2027-03', interval: '每 12 小时' }
+    ],
+    notifs: [
+      { time: '2 分钟前', title: '新验证码短信 · 10655010189', msg: '提取验证码 849201，已同步推送至 Bark & 飞书。', type: 'green', page: 'sms' },
+      { time: '18 分钟前', title: 'Mihomo 订阅自动更新完成', msg: 'Airport Pro 已拉取 42 个节点，剩余流量 184 GB。', type: 'blue', page: 'clash' },
+      { time: '昨天 21:10', title: 'USB 2.0 速率轻提示', msg: '当前线缆协商为 480 Mbps，更换 USB 3.0 线缆可达 10 Gbps。', type: 'amber', page: 'wifi' }
+    ]
+  };
+
+  // ============ Navigation & Page Tabs ============
+  function go(page, subTab) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    const target = document.getElementById('page-' + page);
+    if (target) target.classList.add('active');
+    document.querySelectorAll('.sidebar [data-page]').forEach(el => {
+      el.classList.toggle('active', el.getAttribute('data-page') === page);
+    });
+    if (subTab) switchTabByName(page, subTab);
+  }
+  function switchTab(group, pane, btn) {
+    btn.parentElement.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll(`[data-tabpane^="${group}:"]`).forEach(p => {
+      p.classList.toggle('active', p.getAttribute('data-tabpane') === `${group}:${pane}`);
+    });
+  }
+  function switchTabByName(group, pane) {
+    const strip = document.querySelector(`[data-tabgroup="${group}"]`);
+    if (!strip) return;
+    const btns = [...strip.querySelectorAll('.tab-btn')];
+    const targetBtn = btns.find(b => b.getAttribute('onclick').includes(`'${pane}'`));
+    if (targetBtn) switchTab(group, pane, targetBtn);
+  }
+  function toggleTheme() {
+    document.documentElement.classList.toggle('dark');
+    document.getElementById('btn-theme').textContent = document.documentElement.classList.contains('dark') ? '☀ 浅色模式' : '☾ 深色模式';
+  }
+
+  // ============ Waveforms & Rings ============
+  function drawWaveTo(elId, dlArr, ulArr, gradId) {
+    const w = 480, h = 88;
+    const curve = (arr, maxV) => {
+      const pts = arr.map((v, i) => [(i / (arr.length - 1)) * w, h - (v / maxV) * (h - 14) - 6]);
+      let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+        d += ` C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+      }
+      return { d, area: `${d} L${w},${h} L0,${h} Z` };
+    };
+    const peak = Math.max(220, ...dlArr);
+    const dl = curve(dlArr, peak), ul = curve(ulArr, peak);
+    document.getElementById(elId).innerHTML = `
+      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="${gradId}S" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#0ea5e9"/></linearGradient>
+          <linearGradient id="${gradId}F" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/><stop offset="100%" stop-color="#0ea5e9" stop-opacity="0"/></linearGradient>
+        </defs>
+        <path d="${dl.area}" fill="url(#${gradId}F)"/>
+        <path d="${dl.d}" fill="none" stroke="url(#${gradId}S)" stroke-width="2.3" stroke-linecap="round"/>
+        <path d="${ul.d}" fill="none" stroke="#0ea5e9" stroke-opacity="0.5" stroke-width="1.5" stroke-dasharray="4 3"/>
+      </svg>`;
+  }
+
+  function renderRings() {
+    const items = [
+      { val: '14%', pct: 14, lbl: 'CPU 负载', sub: 'T760 8 核', col: '#0ea5e9' },
+      { val: '41%', pct: 41, lbl: '内存使用', sub: '612M / 1.47G', col: '#10b981' },
+      { val: '6%',  pct: 6,  lbl: '独立存储', sub: '1.8 / 32.4G', col: '#f59e0b' },
+      { val: '-76', pct: 92, lbl: '5G 信号', sub: 'dBm · 极佳', col: '#10b981' }
+    ];
+    const r = 30, C = 2 * Math.PI * r;
+    document.getElementById('rings-grid').innerHTML = items.map(it => `
+      <div class="ring-item">
+        <div class="ring-svg">
+          <svg viewBox="0 0 76 76">
+            <circle cx="38" cy="38" r="${r}" fill="none" stroke="var(--line-strong)" stroke-width="6"/>
+            <circle cx="38" cy="38" r="${r}" fill="none" stroke="${it.col}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - it.pct / 100)).toFixed(1)}"/>
+          </svg>
+          <span class="ring-val" style="color:${it.col}">${it.val}</span>
+        </div>
+        <div class="ring-lbl">${it.lbl}</div>
+        <div class="ring-sub">${it.sub}</div>
+      </div>`).join('');
+  }
+
+  // ============ Clients, Speed Limit (QoS) & MAC Blacklist/Whitelist ============
+  function renderClients() {
+    const n = state.clients.length;
+    document.getElementById('ov-client-cnt').textContent = `${n} 台`;
+    document.getElementById('topo-cnt').textContent = `${n}台`;
+    document.getElementById('ov-tbl-cnt').textContent = n;
+    document.getElementById('tab-client-cnt').textContent = n;
+
+    document.getElementById('ov-clients').innerHTML = state.clients.map((c, i) => `
+      <tr>
+        <td><b>${c.name}</b></td>
+        <td>${c.iface}</td>
+        <td>${c.ip}</td>
+        <td><span class="pill green" style="font-size:11px;padding:1px 7px">${c.speed}</span></td>
+        <td>
+          ${c.limit !== '0' ? `<span class="pill amber" style="font-size:10.5px;padding:1px 6px;margin-right:4px">限 ${c.limit}M</span>` : ''}
+          <button class="btn sm" onclick="toggleBypass(${i})">${c.bypass ? '直连绕过' : '走 Clash'}</button>
+        </td>
+      </tr>`).join('');
+
+    document.getElementById('wifi-clients').innerHTML = state.clients.map((c, i) => `
+      <tr>
+        <td><b>${c.name}</b></td>
+        <td>${c.iface}</td>
+        <td>${c.ip}<div style="font-size:11px;color:var(--subtle)">${c.mac}</div></td>
+        <td><span class="pill green" style="font-size:11px;padding:1px 7px">${c.speed}</span></td>
+        <td>
+          <select class="select sm" onchange="setClientLimit(${i}, this.value)">
+            <option value="0" ${c.limit==='0'?'selected':''}>不限速</option>
+            <option value="5" ${c.limit==='5'?'selected':''}>限速 5 Mbps</option>
+            <option value="10" ${c.limit==='10'?'selected':''}>限速 10 Mbps</option>
+            <option value="20" ${c.limit==='20'?'selected':''}>限速 20 Mbps</option>
+            <option value="50" ${c.limit==='50'?'selected':''}>限速 50 Mbps</option>
+          </select>
+        </td>
+        <td><button class="switch ${c.bypass ? 'on' : ''}" onclick="toggleBypass(${i})"></button></td>
+        <td><button class="btn sm danger" onclick="blockClient(${i})">拉黑并踢出</button></td>
+      </tr>`).join('');
+
+    document.getElementById('bypass-list').innerHTML = state.clients.map((c, i) => `
+      <div class="toggle-row" style="padding:8px 0">
+        <div><div class="toggle-name" style="font-size:13px">${c.name}</div><div class="toggle-sub num">${c.ip} · ${c.bypass ? '已绕过 Clash（直连省流量）' : '默认走 Mihomo 规则分流'}</div></div>
+        <button class="switch ${c.bypass ? 'on' : ''}" onclick="toggleBypass(${i})"></button>
+      </div>`).join('');
+  }
+  function setClientLimit(i, val) {
+    state.clients[i].limit = val;
+    renderClients();
+    showToast(`${state.clients[i].name} 已设为：${val === '0' ? '不限速' : '限速 ' + val + ' Mbps'}`);
+  }
+  function toggleBypass(i) {
+    state.clients[i].bypass = !state.clients[i].bypass;
+    renderClients();
+    showToast(`${state.clients[i].name} 已切换为 ${state.clients[i].bypass ? '直连绕过 Clash' : '走 Clash 规则分流'}`);
+  }
+  function blockClient(i) {
+    const c = state.clients[i];
+    confirmAction(`拉黑并断开 ${c.name}？`, `将把 MAC (${c.mac}) 加入黑名单并立即断开其连接。`, () => {
+      state.aclList.unshift({ name: c.name, mac: c.mac, type: 'blacklist', added: '刚刚' });
+      state.clients.splice(i, 1);
+      renderClients(); renderAcl();
+      showToast(`已将 ${c.name} 加入黑名单并踢下线`);
+    });
+  }
+  function setAclMode(mode, btn) {
+    state.aclMode = mode;
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const map = { off: '已关闭', blacklist: '黑名单模式（禁止列表设备）', whitelist: '白名单模式（仅允许列表设备）' };
+    document.getElementById('acl-status-hint').textContent = '当前接入策略：' + map[mode];
+    showToast('接入控制已切换为：' + map[mode]);
+  }
+  function addAclEntry() {
+    const name = document.getElementById('acl-name-in').value.trim() || '自定义设备';
+    const mac = document.getElementById('acl-mac-in').value.trim().toUpperCase();
+    if (!mac) return showToast('请输入设备 MAC 地址');
+    state.aclList.unshift({ name, mac, type: state.aclMode === 'whitelist' ? 'whitelist' : 'blacklist', added: '刚刚' });
+    document.getElementById('acl-name-in').value = '';
+    document.getElementById('acl-mac-in').value = '';
+    renderAcl();
+    showToast(`已添加 ${name} (${mac}) 到名单`);
+  }
+  function removeAcl(i) {
+    const r = state.aclList.splice(i, 1)[0];
+    renderAcl();
+    showToast(`已移除 ${r.name}`);
+  }
+  function renderAcl() {
+    document.getElementById('acl-table').innerHTML = state.aclList.map((r, i) => `
+      <tr>
+        <td><b>${r.name}</b></td>
+        <td>${r.mac}</td>
+        <td><span class="pill ${r.type === 'whitelist' ? 'green' : 'red'}" style="font-size:11px">${r.type === 'whitelist' ? '白名单允许' : '黑名单禁止'}</span></td>
+        <td>${r.added}</td>
+        <td><button class="btn sm" onclick="removeAcl(${i})">移除</button></td>
+      </tr>`).join('') || '<tr><td colspan="5" style="color:var(--muted);text-align:center;padding:18px">当前名单为空</td></tr>';
+  }
+
+  // ============ Clash Nodes (with Crisp SVG Flags) & Subscription Import ============
+  const FLAG_SVGS = {
+    HK: '<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#DE2910"/><g fill="#fff" transform="translate(12,8)"><circle r="1.4" cy="-3.4"/><circle r="1.4" cx="3.2" cy="-1"/><circle r="1.4" cx="2" cy="2.8"/><circle r="1.4" cx="-2" cy="2.8"/><circle r="1.4" cx="-3.2" cy="-1"/></g></svg>',
+    TW: '<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#FE0000"/><rect width="12" height="8" fill="#000095"/><circle cx="6" cy="4" r="2.2" fill="#fff"/></svg>',
+    JP: '<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#fff"/><circle cx="12" cy="8" r="4.5" fill="#BC002D"/></svg>',
+    SG: '<svg viewBox="0 0 24 16"><rect width="24" height="8" fill="#EF3340"/><rect y="8" width="24" height="8" fill="#fff"/><circle cx="5.2" cy="4" r="2.6" fill="#fff"/><circle cx="6.2" cy="4" r="2.2" fill="#EF3340"/><circle cx="8.6" cy="4" r="0.8" fill="#fff"/></svg>',
+    US: '<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#fff"/><g fill="#B22234"><rect y="0" width="24" height="2"/><rect y="4" width="24" height="2"/><rect y="8" width="24" height="2"/><rect y="12" width="24" height="2"/><rect y="14.5" width="24" height="1.5"/></g><rect width="11" height="8.5" fill="#3C3B6E"/><g fill="#fff"><circle cx="2.5" cy="2.2" r="0.7"/><circle cx="5.5" cy="2.2" r="0.7"/><circle cx="8.5" cy="2.2" r="0.7"/><circle cx="4" cy="4.3" r="0.7"/><circle cx="7" cy="4.3" r="0.7"/><circle cx="2.5" cy="6.4" r="0.7"/><circle cx="5.5" cy="6.4" r="0.7"/><circle cx="8.5" cy="6.4" r="0.7"/></g></svg>',
+    GB: '<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#012169"/><path d="M0 0L24 16M24 0L0 16" stroke="#fff" stroke-width="3"/><path d="M0 0L24 16M24 0L0 16" stroke="#C8102E" stroke-width="1.4"/><path d="M12 0V16M0 8H24" stroke="#fff" stroke-width="4.5"/><path d="M12 0V16M0 8H24" stroke="#C8102E" stroke-width="2.5"/></svg>',
+    KR: '<svg viewBox="0 0 24 16"><rect width="24" height="16" fill="#fff"/><circle cx="12" cy="8" r="3.8" fill="#CD2E3A"/><path d="M8.2 8a3.8 3.8 0 0 0 7.6 0c0-1.1-1-1.9-1.9-1.9s-1.9.8-1.9 1.9-.9 1.9-1.9 1.9-1.9-.8-1.9-1.9z" fill="#0047A0"/><g stroke="#111" stroke-width="0.9"><line x1="4" y1="4.5" x2="6.5" y2="2.5"/><line x1="17.5" y1="2.5" x2="20" y2="4.5"/><line x1="4" y1="11.5" x2="6.5" y2="13.5"/><line x1="17.5" y1="13.5" x2="20" y2="11.5"/></g></svg>'
+  };
+  function renderFlag(cc) {
+    return `<span class="flag" title="${cc}">${FLAG_SVGS[cc] || cc}</span>`;
+  }
+  function renderClashNodes() {
+    const list = state.clashNodes[state.clashGroup] || [];
+    const sel = state.clashSelected[state.clashGroup];
+    const selObj = list.find(x => x.name === sel) || list[0];
+    document.getElementById('clash-active-label').innerHTML = `当前选中：${renderFlag(selObj.cc)} <span style="margin-left:4px">${selObj.name}</span>`;
+    document.getElementById('clash-nodes').innerHTML = list.map(n => {
+      const cls = n.ms < 0 ? 'red' : n.ms < 120 ? 'green' : 'amber';
+      const txt = n.ms < 0 ? '超时' : n.ms + ' ms';
+      const isSel = n.name === sel;
+      return `
+        <div class="node-card ${isSel ? 'selected' : ''}" onclick="pickNode('${n.cc}', '${n.name}', ${n.ms})">
+          <span class="node-name">${renderFlag(n.cc)}${n.name}</span>
+          <span class="pill ${cls} num" style="font-size:11px;padding:2px 8px">${txt}</span>
+        </div>`;
+    }).join('');
+  }
+  function selectGroup(g, el) {
+    state.clashGroup = g;
+    el.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    renderClashNodes();
+  }
+  function pickNode(cc, name, ms) {
+    state.clashSelected[state.clashGroup] = name;
+    if (state.clashGroup === 'Proxy') document.getElementById('ov-clash-sub').textContent = `[${cc}] ${name} · ${ms < 0 ? '超时' : ms + 'ms'}`;
+    renderClashNodes();
+    showToast(`策略组 [${state.clashGroup}] 已切换至 [${cc}] ${name}`);
+  }
+  function setClashMode(label, btn) {
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    showToast(`Mihomo 已切换为 ${label}`);
+  }
+  function runLatencyTest() {
+    const btn = document.getElementById('btn-latency');
+    btn.disabled = true; btn.textContent = '⏳ 测速中…';
+    showToast('正在并发测速当前策略组全部节点…');
+    setTimeout(() => {
+      state.clashNodes[state.clashGroup].forEach(n => { if (n.ms > 0) n.ms = Math.max(22, n.ms + Math.floor(Math.random() * 17 - 8)); });
+      state.clashNodes[state.clashGroup].sort((a, b) => (a.ms < 0 ? 9999 : a.ms) - (b.ms < 0 ? 9999 : b.ms));
+      renderClashNodes();
+      btn.disabled = false; btn.textContent = '⚡ 一键并发测速';
+      const best = state.clashNodes[state.clashGroup][0];
+      showToast(`测速完成，最快：${best.flag} ${best.name} (${best.ms} ms) ✓`);
+    }, 850);
+  }
+  function toggleKillSwitch(el) {
+    const next = !el.classList.contains('on');
+    confirmAction(next ? '开启 Kill Switch 防漏流？' : '关闭 Kill Switch？',
+      next ? '隧道异常断开时将阻断所有设备直连以防泄露。' : '隧道断开时将恢复直连。',
+      () => { el.classList.toggle('on', next); showToast(`Kill Switch 已${next ? '开启' : '关闭'}`); });
+  }
+
+  function renderSubs() {
+    document.getElementById('sub-cnt-pill').textContent = state.subs.length;
+    document.getElementById('sub-list').innerHTML = state.subs.map((s, i) => {
+      const pct = Math.round((s.left / s.total) * 100);
+      return `
+        <div class="card" style="padding:14px 16px;background:var(--surface-soft)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:12px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <b>${s.name}</b>
+              ${s.active ? '<span class="pill green" style="font-size:11px;padding:1px 8px">当前生效</span>' : ''}
+              <span class="card-sub num">${s.nodes} 个节点 · ${s.interval}</span>
+            </div>
+            <div style="display:flex;gap:6px">
+              ${!s.active ? `<button class="btn primary sm" onclick="activateSub(${i})">设为生效</button>` : ''}
+              <button class="btn sm" onclick="showToast('已拉取更新 ${s.name}（${s.nodes} 节点正常）')">↻ 更新</button>
+              <button class="btn sm danger" onclick="deleteSub(${i})">删除</button>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)" class="num">
+            <span>${s.urlHint}</span>
+            <span>剩余 <b style="color:var(--ink)">${s.left} / ${s.total} GB</b> · ${s.exp} 到期</span>
+          </div>
+          <div class="sub-bar-track"><div class="sub-bar-fill" style="width:${pct}%;background:${s.active ? 'var(--brand)' : 'var(--blue)'}"></div></div>
+        </div>`;
+    }).join('');
+  }
+  function importSubscription() {
+    const name = document.getElementById('sub-name-in').value.trim();
+    const url = document.getElementById('sub-url-in').value.trim();
+    const interval = document.getElementById('sub-interval-in').value;
+    if (!url || !url.startsWith('http')) return showToast('请输入有效的 http(s):// 机场订阅链接');
+    let host = 'https://sub.custom/...';
+    try { host = new URL(url).origin + '/...'; } catch(e) {}
+    state.subs.unshift({ id: Date.now(), name: name || '新导入订阅', urlHint: host, active: false, nodes: 36, left: 500, total: 500, exp: '2027-12', interval });
+    document.getElementById('sub-name-in').value = '';
+    document.getElementById('sub-url-in').value = '';
+    renderSubs();
+    showToast(`订阅「${name || '新导入订阅'}」导入并解析成功（36 个节点）✓`);
+  }
+  function activateSub(i) {
+    state.subs.forEach((s, idx) => s.active = idx === i);
+    renderSubs();
+    showToast(`已切换 Mihomo 生效订阅为：${state.subs[i].name}`);
+  }
+  function deleteSub(i) {
+    const s = state.subs.splice(i, 1)[0];
+    renderSubs();
+    showToast(`已删除订阅：${s.name}`);
+  }
+
+  // ============ SMS & Forwarding ============
+  function renderSmsList() {
+    const q = (document.getElementById('sms-search').value || '').trim().toLowerCase();
+    const list = state.convs.filter(c => {
+      if (state.smsFilter === 'otp' && !c.msgs.some(m => m.otp)) return false;
+      if (!q) return true;
+      return c.peer.includes(q) || c.name.toLowerCase().includes(q) || c.msgs.some(m => m.text.toLowerCase().includes(q));
+    });
+    document.getElementById('conv-list').innerHTML = list.map(c => {
+      const last = c.msgs[c.msgs.length - 1];
+      return `
+        <div class="conv-item ${c.peer === state.activePeer ? 'active' : ''}" onclick="openThread('${c.peer}')">
+          <div class="conv-top">
+            <span>${c.peer}</span>
+            ${last.otp ? '<span class="pill green" style="font-size:10px;padding:1px 6px">验证码</span>' : `<span style="font-size:11px;color:var(--subtle)">${last.time.split(' ')[0]}</span>`}
+          </div>
+          <div class="conv-prev">${last.text}</div>
+        </div>`;
+    }).join('') || '<div style="font-size:12.5px;color:var(--muted);padding:12px">未找到匹配短信</div>';
+    renderThread();
+  }
+  function openThread(peer) {
+    state.activePeer = peer;
+    const conv = state.convs.find(c => c.peer === peer);
+    if (conv) conv.unread = 0;
+    updateUnreadBadge();
+    renderSmsList();
+  }
+  function setSmsFilter(f, btn) {
+    state.smsFilter = f;
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderSmsList();
+  }
+  function renderThread() {
+    const conv = state.convs.find(c => c.peer === state.activePeer) || state.convs[0];
+    if (!conv) return;
+    document.getElementById('chat-peer').textContent = `${conv.peer} · ${conv.name}`;
+    const box = document.getElementById('chat-bubbles');
+    box.innerHTML = conv.msgs.map(m => `
+      <div class="bub ${m.dir === 'out' ? 'out' : ''}">
+        <div>${m.text}</div>
+        ${m.otp ? `<div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;padding:7px 11px;border-radius:8px;background:var(--surface);border:1px solid var(--line)">
+          <span class="otp-code">${m.otp}</span>
+          <button class="btn primary sm" onclick="copyOtp('${m.otp}')">复制 ${m.otp}</button>
+        </div>` : ''}
+        <div class="bub-meta num"><span>${m.time}</span><span>${m.pushed || ''}</span></div>
+      </div>`).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+  function fillSms(txt) { const el = document.getElementById('sms-input'); el.value = txt; el.focus(); }
+  function sendSms() {
+    const el = document.getElementById('sms-input');
+    const txt = el.value.trim();
+    if (!txt) return;
+    const conv = state.convs.find(c => c.peer === state.activePeer);
+    conv.msgs.push({ dir: 'out', time: '刚刚', text: txt, pushed: '已通过 AT+CMGS 发送' });
+    el.value = ''; renderThread(); showToast('短信已通过 PDU 模式发送 ✓');
+    if (txt.toUpperCase() === 'CXLL' || txt.toUpperCase() === 'CXYE') {
+      setTimeout(() => {
+        conv.msgs.push({ dir: 'in', time: '刚刚', text: '【中国联通】查询回执：本月剩余通用流量 142.58GB，当前话费余额 68.50 元。', pushed: '✓ 已同步推送 Bark' });
+        renderSmsList();
+        showEventBanner('新短信 · ' + conv.peer, '查询回执：本月剩余通用流量 142.58GB，话费余额 68.50 元。');
+      }, 950);
+    }
+  }
+  function renderFwd() {
+    document.getElementById('fwd-presets').innerHTML = state.fwdPresets.map((p, i) => `
+      <div class="node-card ${p.on ? 'selected' : ''}" style="padding:10px 12px" onclick="toggleFwd(${i})">
+        <span style="font-size:12.5px;font-weight:600">${p.name}</span>
+        <span style="font-size:11.5px;color:${p.on ? 'var(--brand-dark)' : 'var(--subtle)'}">${p.on ? '● 开' : '关'}</span>
+      </div>`).join('');
+    document.getElementById('fwd-logs').innerHTML = state.fwdLogs.map(l => `
+      <div style="display:flex;justify-content:space-between;padding:9px 12px;border-radius:9px;background:var(--surface);border:1px solid var(--line)">
+        <span><b>${l.time}</b> · ${l.text}</span>
+        <span style="color:${l.ok ? 'var(--brand-dark)' : 'var(--red-fg)'};font-weight:700">${l.status}</span>
+      </div>`).join('') || '<div style="color:var(--muted);text-align:center;padding:24px">暂无投递记录</div>';
+  }
+  function toggleFwd(i) { state.fwdPresets[i].on = !state.fwdPresets[i].on; renderFwd(); showToast(`${state.fwdPresets[i].name} 转发已${state.fwdPresets[i].on ? '开启' : '关闭'}`); }
+  function sendTestPush() {
+    const now = new Date().toTimeString().slice(0, 8);
+    state.fwdLogs.unshift({ time: now, text: '测试通知 → 已启用通道', status: 'HTTP 200 (code=0)', ok: true });
+    renderFwd(); showToast('测试通知已发出，收到 HTTP 200 (code=0) ✓');
+  }
+  function simulateIncomingOtp() {
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const conv = state.convs[0];
+    conv.msgs.push({ dir: 'in', time: '刚刚', text: `【中国联通】您的安全验证码为 ${code}，5 分钟内有效，请勿向他人泄露。`, otp: code, pushed: '✓ 0.3s 已转发 Bark & 飞书' });
+    conv.unread++;
+    document.getElementById('ov-otp-code').textContent = code;
+    state.notifs.unshift({ time: '刚刚', title: `新验证码短信 · ${conv.peer}`, msg: `自动提取验证码 ${code}，已转发至 Bark & 飞书。`, type: 'green', page: 'sms' });
+    updateUnreadBadge(); renderSmsList(); renderNotifs();
+    showEventBanner('新短信 · 10655010189', `【中国联通】您的安全验证码为 ${code}，5 分钟内有效。`, code);
+  }
+  function updateUnreadBadge() {
+    const total = state.convs.reduce((s, c) => s + c.unread, 0);
+    ['nav-sms-badge', 'tab-sms-badge'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.style.display = total ? '' : 'none'; el.textContent = total; }
+    });
+  }
+
+  // ============ Wi-Fi, Cellular, System ============
+  function switchWifiBand(b, btn) {
+    btn.parentElement.querySelectorAll('button').forEach(x => x.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('ov-band').textContent = b === '5 GHz' ? '5 GHz · WPA2 · 信道 149 (80 MHz)' : '2.4 GHz · WPA2 · 信道 6 (20 MHz)';
+    showToast(`F50 单频热点已切换至 ${b}`);
+  }
+  function togglePwdVis() {
+    const inp = document.getElementById('wifi-pwd-in');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+  }
+  function toggleWifiHidden(btn) { btn.classList.toggle('on'); syncWifiPreview(); showToast(`隐藏无线网络已${btn.classList.contains('on') ? '开启' : '关闭'}`); }
+  function syncWifiPreview() {
+    const ssid = document.getElementById('wifi-ssid-in').value.trim() || 'Melon_Air_5G';
+    const hid = document.getElementById('wifi-hidden-sw').classList.contains('on');
+    document.getElementById('wifi-qr-caption').textContent = `${ssid} · WPA2-PSK · ${hid ? '已隐藏 SSID' : '公开可见'}`;
+  }
+  function saveWifi() {
+    const ssid = document.getElementById('wifi-ssid-in').value.trim() || 'Melon_Air_5G';
+    const pwd = document.getElementById('wifi-pwd-in').value;
+    if (pwd.length < 8) return showToast('Wi-Fi 密码至少需要 8 位字符');
+    document.getElementById('ov-ssid').textContent = ssid;
+    document.getElementById('qr-ssid').textContent = ssid + ' · WPA2-PSK';
+    syncWifiPreview();
+    showToast(`热点「${ssid}」配置已保存并应用 ✓`);
+  }
+  function setRatMode(m, btn) { btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active')); btn.classList.add('active'); showToast(`网络制式已设为：${m}`); }
+  function applyBandLock() {
+    const picked = [...document.querySelectorAll('#band-chips .chip.active')].map(c => c.textContent.split(' ')[1] || c.textContent);
+    if (!picked.length) return showToast('请至少选择一个频段');
+    document.getElementById('ov-band-sub').textContent = picked.slice(0, 2).join(' ') + ' · 已锁定';
+    showToast(`已写入持久化频段锁：${picked.join(', ')}`);
+  }
+  function resetBands() { document.querySelectorAll('#band-chips .chip').forEach((c, i) => c.classList.toggle('active', i === 0)); document.getElementById('ov-band-sub').textContent = 'NR n78 · 自动'; showToast('已恢复自动全频段'); }
+  function setUsbProto(p, btn) { btn.parentElement.querySelectorAll('button').forEach(x => x.classList.remove('active')); btn.classList.add('active'); showToast(`USB 协议已设为 ${p}`); }
+  function setCpuProfile(p, btn) { btn.parentElement.querySelectorAll('button').forEach(x => x.classList.remove('active')); btn.classList.add('active'); showToast(`CPU 温控档位已切换为：${p}`); }
+
+  // ============ AI Drawer, ⌘K, Notifications ============
+  function openAiDrawer(ctx) {
+    document.getElementById('ai-overlay').classList.add('open');
+    const body = document.getElementById('ai-body');
+    if (ctx === 'sms') {
+      body.innerHTML = `<div class="card" style="padding:14px;background:var(--brand-soft);border-color:rgba(16,185,129,0.3)">
+        <div style="font-weight:700;margin-bottom:6px">✦ 运营商短信结构化解析</div>
+        <div class="num" style="line-height:1.8">· 运营商：<b>中国联通</b><br/>· 通用剩余流量：<b>142.60 GB</b><br/>· 本月已用：<b>57.40 GB</b><br/>· 话费余额：<b>68.50 元</b>（正常）</div>
+        <button class="btn primary sm" style="margin-top:10px" onclick="showToast('已校准本地流量配额 ✓');document.getElementById('ai-overlay').classList.remove('open')">确认校准流量配额</button>
+      </div>`;
+      return;
+    }
+    body.innerHTML = `<div class="card" style="padding:14px;background:var(--surface-soft)">
+      <div style="font-weight:700;margin-bottom:6px">✦ 实时网络健康快照已采集</div>
+      <div style="color:var(--muted);line-height:1.6">5G NR n78 (-76 dBm)、WAN IPV4V6 正常、CPU 36.8°C、Mihomo 86 MB。<br/><br/><b>发现 1 项优化建议：</b>备用节点 🇯🇵 日本 SoftBank 超时，且当前 USB 线缆协商在 480 Mbps。</div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
+        <button class="btn primary" onclick="go('clash','nodes');runLatencyTest();document.getElementById('ai-overlay').classList.remove('open')">人工确认：立即重测 Clash 节点</button>
+        <button class="btn" onclick="showToast('已生成规则草稿：DOMAIN-SUFFIX,claude.ai,🤖 AI 专线')">生成规则：claude.ai 走 AI 专线</button>
+      </div>
+    </div>`;
+  }
+  function askAi() {
+    const el = document.getElementById('ai-input'), q = el.value.trim();
+    if (!q) return;
+    const body = document.getElementById('ai-body');
+    body.innerHTML += `<div class="bub out" style="align-self:flex-end">${q}</div>`;
+    el.value = '';
+    setTimeout(() => {
+      body.innerHTML += `<div class="bub">已生成只读建议草稿（需人工确认写入）：<code style="display:block;margin:6px 0;padding:6px 8px;background:var(--surface);border-radius:6px">- DOMAIN-SUFFIX,claude.ai,AI专线</code><button class="btn primary sm" onclick="showToast('已人工确认并写入 Mihomo 规则 ✓')">确认应用</button></div>`;
+    }, 400);
+  }
+  const cmds = [
+    { label: '复制最新验证码 (849201)', sub: '来自 10655010189', run: () => copyOtp(document.getElementById('ov-otp-code').textContent) },
+    { label: '导入新的机场订阅链接', sub: 'Clash 代理中心 · 订阅导入', run: () => go('clash', 'subs') },
+    { label: 'Clash 节点一键并发测速', sub: 'Mihomo URL-Test', run: () => { go('clash', 'nodes'); runLatencyTest(); } },
+    { label: '管理终端限速与 MAC 黑白名单', sub: '无线 · 终端 · USB', run: () => go('wifi', 'clients') },
+    { label: '✦ 运行 AI 一键网络诊断', sub: '采集 5G/DNS/Clash/温度', run: () => openAiDrawer() }
+  ];
+  function openCmdPalette() { document.getElementById('cmd-modal').classList.add('open'); const i = document.getElementById('cmd-input'); i.value=''; i.focus(); renderCmdList(); }
+  function renderCmdList() {
+    const q = (document.getElementById('cmd-input').value || '').trim().toLowerCase();
+    const list = cmds.filter(c => !q || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q));
+    document.getElementById('cmd-list').innerHTML = list.map(c => `<div class="nav-item" onclick="execCmd(${cmds.indexOf(c)})"><span>${c.label}</span><span style="font-size:11.5px;color:var(--subtle)">${c.sub}</span></div>`).join('') || `<div class="nav-item" onclick="document.getElementById('cmd-modal').classList.remove('open');openAiDrawer()"><span>✦ 询问 AI 助手：“${q}”</span></div>`;
+  }
+  function execCmd(i) { document.getElementById('cmd-modal').classList.remove('open'); cmds[i].run(); }
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdPalette(); }
+    if (e.key === 'Escape') document.querySelectorAll('.overlay,.center-modal').forEach(x => x.classList.remove('open'));
+  });
+
+  function showToast(text) {
+    const h = document.getElementById('toast-host'); h.innerHTML = '';
+    const el = document.createElement('div'); el.className = 'toast-pill';
+    el.innerHTML = `<span style="width:8px;height:8px;border-radius:50%;background:var(--brand)"></span><span>${text}</span>`;
+    h.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .22s'; setTimeout(() => el.remove(), 230); }, 2800);
+  }
+  function showEventBanner(title, msg, otp) {
+    const h = document.getElementById('banner-host'), el = document.createElement('div');
+    el.className = 'event-banner';
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700;margin-bottom:5px"><span style="display:flex;align-items:center;gap:7px"><span style="width:7px;height:7px;border-radius:50%;background:var(--brand)"></span>${title}</span><span style="font-size:11px;color:var(--subtle);cursor:pointer" onclick="this.closest('.event-banner').remove()">关闭</span></div><div style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:${otp?'9px':'0'}">${msg}</div>${otp?`<div style="display:flex;justify-content:space-between;align-items:center"><span class="otp-code">${otp}</span><button class="btn primary sm" onclick="copyOtp('${otp}');this.closest('.event-banner').remove()">一键复制</button></div>`:''}`;
+    h.prepend(el); setTimeout(() => { if (el.parentNode) el.remove(); }, 6000);
+  }
+  function openNotifDrawer() { renderNotifs(); document.getElementById('notif-overlay').classList.add('open'); }
+  function renderNotifs() {
+    document.getElementById('notif-list').innerHTML = state.notifs.map(n => `<div class="card" style="padding:12px 14px;cursor:pointer" onclick="go('${n.page}');document.getElementById('notif-overlay').classList.remove('open')"><div style="display:flex;justify-content:space-between;margin-bottom:4px"><span class="pill ${n.type}" style="font-size:11px;padding:1px 8px">${n.title}</span><span style="font-size:11px;color:var(--subtle)">${n.time}</span></div><div style="font-size:12.5px;color:var(--muted)">${n.msg}</div></div>`).join('') || '<div style="text-align:center;color:var(--muted);padding:24px">暂无未读通知</div>';
+  }
+  function clearNotifs() { state.notifs = []; document.getElementById('bell-dot').style.display = 'none'; renderNotifs(); showToast('通知中心已清空'); }
+  function copyOtp(code) { if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(code).catch(()=>{}); showToast(`已复制验证码 ${code} ✓`); }
+  function toggleSwitch(el, name) { el.classList.toggle('on'); showToast(`${name} 已${el.classList.contains('on') ? '开启' : '关闭'}`); }
+  function openQrModal() { document.getElementById('qr-modal').classList.add('open'); }
+  function confirmAction(title, msg, onOk) {
+    document.getElementById('cf-title').textContent = title;
+    document.getElementById('cf-msg').textContent = msg;
+    const m = document.getElementById('confirm-modal'); m.classList.add('open');
+    document.getElementById('cf-ok').onclick = () => { m.classList.remove('open'); onOk(); };
+  }
+
+  // Live simulation for both total & proxy waveforms
+  setInterval(() => {
+    const nDl = Math.max(120, Math.min(480, state.dlHist[state.dlHist.length - 1] + (Math.random() * 50 - 25)));
+    const nUl = Math.max(25, Math.min(110, state.ulHist[state.ulHist.length - 1] + (Math.random() * 14 - 7)));
+    state.dlHist.push(+nDl.toFixed(1)); state.dlHist.shift();
+    state.ulHist.push(+nUl.toFixed(1)); state.ulHist.shift();
+    document.getElementById('live-dl').textContent = `↓ ${nDl.toFixed(1)} Mbps`;
+    document.getElementById('live-ul').textContent = `↑ ${nUl.toFixed(1)} Mbps`;
+    drawWaveTo('wave-box', state.dlHist, state.ulHist, 'mainW');
+
+    const pDl = Math.max(60, Math.min(300, state.proxyDlHist[state.proxyDlHist.length - 1] + (Math.random() * 34 - 17)));
+    const pUl = Math.max(8, Math.min(60, state.proxyUlHist[state.proxyUlHist.length - 1] + (Math.random() * 8 - 4)));
+    state.proxyDlHist.push(+pDl.toFixed(1)); state.proxyDlHist.shift();
+    state.proxyUlHist.push(+pUl.toFixed(1)); state.proxyUlHist.shift();
+    document.getElementById('proxy-dl').textContent = `↓ ${pDl.toFixed(1)} Mbps`;
+    document.getElementById('proxy-ul').textContent = `↑ ${pUl.toFixed(1)} Mbps`;
+    drawWaveTo('proxy-wave-box', state.proxyDlHist, state.proxyUlHist, 'proxyW');
+  }, 1800);
+
+  // Init
+  drawWaveTo('wave-box', state.dlHist, state.ulHist, 'mainW');
+  drawWaveTo('proxy-wave-box', state.proxyDlHist, state.proxyUlHist, 'proxyW');
+  renderRings();
+  renderClients();
+  renderAcl();
+  renderSmsList();
+  renderFwd();
+  renderClashNodes();
+  renderSubs();
+  renderNotifs();
+  updateUnreadBadge();
+</script>
+</body>
+</html>
