@@ -13,7 +13,7 @@ const FWD_PRESETS = [
   { id: 'wecom', name: '企业微信', placeholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...', tpl: '{"msgtype":"text","text":{"content":"[Melon Air F50]\\n发件人: {sender}\\n时间: {time}\\n内容: {text}"}}' },
   { id: 'dingtalk', name: '钉钉群助', placeholder: 'https://oapi.dingtalk.com/robot/send?access_token=...', tpl: '{"msgtype":"text","text":{"content":"[Melon Air F50] {sender}: {text}"}}' },
   { id: 'telegram', name: 'Telegram', placeholder: 'Bot Token + Chat ID', tpl: '[Melon Air F50]\n发件人: {sender}\n时间: {time}\n内容: {text}' },
-  { id: 'serverchan', name: 'Server酱', placeholder: 'https://sctapi.ftqq.com/<SENDKEY>.send', tpl: '{"title":"Melon Air · {sender}","desp":"时间: {time}\\n\\n{text}"}' }
+  { id: 'serverchan', name: 'Server酱', placeholder: '粘贴完整推送 URL 或直接输入 SendKey（SCT... / sctp...）', tpl: '{"title":"Melon Air · {sender}","desp":"时间: {time}\\n\\n{text}"}' }
 ];
 
 function escapeAttr(str) {
@@ -205,7 +205,10 @@ const smsPage = {
             <div class="grid-3" id="sms-fwd-presets"></div>
             <div id="sms-fwd-webhook-box">
               <label class="field-lbl" id="sms-fwd-url-lbl">Webhook 地址（0600 仅 root 权限存储，保存后永不回显明文）</label>
-              <input class="input num" id="sms-fwd-url" type="password" autocomplete="off" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+              <div class="sub-url-wrap">
+                <input class="input num" id="sms-fwd-url" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." />
+                <button class="btn sm" id="sms-fwd-url-toggle" type="button">隐藏</button>
+              </div>
               <div class="card-sub" id="sms-fwd-url-hint" style="margin-top:4px"></div>
             </div>
             <div id="sms-fwd-tg-box" style="display:none;grid-template-columns:1fr 1fr;gap:10px">
@@ -343,6 +346,13 @@ const smsPage = {
     });
     r.querySelector('#sms-fwd-calls-sw').addEventListener('click', e => {
       paintSwitch(e.currentTarget, !e.currentTarget.classList.contains('on'));
+    });
+    r.querySelector('#sms-fwd-url-toggle')?.addEventListener('click', e => {
+      const inp = r.querySelector('#sms-fwd-url');
+      if (!inp) return;
+      const hidden = inp.type === 'password';
+      inp.type = hidden ? 'text' : 'password';
+      e.currentTarget.textContent = hidden ? '隐藏' : '显示';
     });
     r.querySelector('#sms-fwd-save').addEventListener('click', () => this._saveForwardConfig());
     r.querySelector('#sms-fwd-test').addEventListener('click', () => this._testForward());
@@ -809,6 +819,8 @@ const smsPage = {
     const hintEl = this._root.querySelector('#sms-fwd-url-hint');
     if (cfg.webhook_url_set || cfg.has_webhook_url || cfg.webhook_set || savedHint) {
       hintEl.textContent = `当前已保存：${savedHint || '********'}（留空则保持原地址不变）`;
+    } else if (this._selectedPreset === 'serverchan') {
+      hintEl.textContent = '支持 Server酱 Turbo（https://sctapi.ftqq.com/<SendKey>.send）、Server酱³ 地址，或直接粘贴 SendKey 自动补全。';
     } else {
       hintEl.textContent = '留空则不修改已保存地址；新填写后以 0600 权限写入设备。';
     }
@@ -829,13 +841,17 @@ const smsPage = {
         const failed = item.ok === false || item.ok === 0 || ['error', 'failed', 'fail'].includes(result);
         const title = item.text || (item.peer ? `${item.peer} → ${item.channel || 'webhook'}` : (item.target || item.msg || '推送事件'));
         const badge = item.detail || result || (ok ? '成功' : failed ? '失败' : '未知');
+        const tsNum = Number(item.time);
+        const timeText = (Number.isFinite(tsNum) && tsNum > 1e9)
+          ? new Date(tsNum * 1000).toLocaleString('zh-CN', { hour12: false })
+          : String(item.time || '');
         return `
           <div class="card" style="padding:10px 12px;background:var(--surface)">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
               <span style="font-weight:600">${app.escapeHtml(title)}</span>
               <span class="pill ${ok ? 'green' : failed ? 'red' : 'gray'}" style="font-size:10.5px;padding:1px 7px">${app.escapeHtml(badge)}</span>
             </div>
-            <div style="font-size:11px;color:var(--subtle)">${app.escapeHtml(item.time || '')}</div>
+            <div style="font-size:11px;color:var(--subtle)">${app.escapeHtml(timeText)}</div>
           </div>`;
       }).join('');
     }
@@ -855,7 +871,15 @@ const smsPage = {
     });
 
     if (this._selectedPreset && !isTg) {
-      const urlVal = this._root.querySelector('#sms-fwd-url').value.trim();
+      let urlVal = this._root.querySelector('#sms-fwd-url').value.trim();
+      if (urlVal && this._selectedPreset === 'serverchan' && !/^https?:\/\//i.test(urlVal)) {
+        const sct3 = urlVal.match(/^sctp(\d+)t[A-Za-z0-9]+$/i);
+        if (sct3) {
+          urlVal = `https://${sct3[1]}.push.ft07.com/send/${urlVal}.send`;
+        } else if (/^SCT[A-Za-z0-9]+$/i.test(urlVal)) {
+          urlVal = `https://sctapi.ftqq.com/${urlVal}.send`;
+        }
+      }
       if (urlVal) params.webhook_url = urlVal;
     } else if (isTg) {
       const tgToken = this._root.querySelector('#sms-fwd-tg-token').value.trim();
@@ -882,12 +906,23 @@ const smsPage = {
   },
 
   async _testForward() {
-    const btn = this._root?.querySelector('#sms-fwd-test');
+    if (!this._root) return;
+    const cfg = this._fwdConfig || {};
+    const hasUnsavedUrl = Boolean(this._root.querySelector('#sms-fwd-url')?.value.trim()
+      || this._root.querySelector('#sms-fwd-tg-token')?.value.trim());
+    const hasTarget = Number(cfg.webhook) === 1 || Number(cfg.telegram) === 1 || Number(cfg.email) === 1 || Number(cfg.sms) === 1;
+    if (hasUnsavedUrl || !hasTarget) {
+      app.toast('请先点击「保存转发配置」保存通道与地址，再发送测试通知', 'warn');
+      return;
+    }
+    const btn = this._root.querySelector('#sms-fwd-test');
     if (btn) { btn.disabled = true; btn.textContent = '发送中…'; }
     try {
       await ubus.call('mu300dash', 'forward_test', {});
-      app.toast('测试通知已投递 ✓', 'success');
+      app.toast('测试通知已发起，稍候查看右侧投递日志 ✓', 'success');
       await this._loadForwardConfig({ silent: true });
+      const sig = this._signal;
+      setTimeout(() => { if (!sig?.aborted) this._loadForwardConfig({ silent: true }); }, 2200);
     } catch (err) {
       app.toast(`测试推送失败：${err.message}`, 'error');
     } finally {
