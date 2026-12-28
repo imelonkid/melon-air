@@ -82,6 +82,10 @@ do_uninstall() {
             /usr/libexec/rpcd/melonair sim-unmanage
             rm -f /etc/init.d/melon-air-sim /usr/libexec/melon-air-sim
         fi
+        if [ -f /etc/init.d/melon-air ]; then
+            /etc/init.d/melon-air disable 2>/dev/null || true
+            rm -f /etc/init.d/melon-air
+        fi
         rm -rf /www/melon-air /www/melon-air.new /www/melon-air.old
         rm -f /www/cgi-bin/melon-air-peer /www/cgi-bin/melon-air-captive /usr/libexec/rpcd/melonair /usr/libexec/melon-air-sub /usr/libexec/melon-air-agent /usr/share/rpcd/acl.d/melon-air.json /usr/share/melon-air/clash/.curlrc
         if [ "$(uci -q get uhttpd.main.error_page 2>/dev/null)" = "/cgi-bin/melon-air-captive" ]; then
@@ -131,6 +135,7 @@ do_install() {
     sh -n "$rpcd_src"
     sh -n "$SCRIPT_DIR/usr/libexec/melon-air-sim"
     sh -n "$SCRIPT_DIR/etc/init.d/melon-air-sim"
+    sh -n "$SCRIPT_DIR/etc/init.d/melon-air"
     if command -v python3 >/dev/null 2>&1; then
         python3 -m json.tool "$acl_src" >/dev/null
     fi
@@ -147,6 +152,7 @@ do_install() {
     run_scp "$captive_src" "$TARGET:/www/cgi-bin/melon-air-captive.new"
     run_scp "$SCRIPT_DIR/usr/libexec/melon-air-sim" "$TARGET:/usr/libexec/melon-air-sim.new"
     run_scp "$SCRIPT_DIR/etc/init.d/melon-air-sim" "$TARGET:/etc/init.d/melon-air-sim.new"
+    run_scp "$SCRIPT_DIR/etc/init.d/melon-air" "$TARGET:/etc/init.d/melon-air.new"
     run_scp "$rpcd_src" "$TARGET:/usr/libexec/rpcd/melonair.new"
     run_scp "$sub_src"  "$TARGET:/usr/libexec/melon-air-sub.new"
     run_scp "$agent_src" "$TARGET:/usr/libexec/melon-air-agent.new"
@@ -172,9 +178,12 @@ do_install() {
             /etc/init.d/uhttpd reload
         fi
         chmod 0644 /usr/share/rpcd/acl.d/melon-air.json.new
-        chmod 0755 /etc/init.d/melon-air-sim.new
+        chmod 0755 /etc/init.d/melon-air-sim.new /etc/init.d/melon-air.new
         chmod 0644 /usr/libexec/melon-air-sim.new
         mv -f /etc/init.d/melon-air-sim.new /etc/init.d/melon-air-sim
+        mv -f /etc/init.d/melon-air.new /etc/init.d/melon-air
+        /etc/init.d/melon-air enable 2>/dev/null || true
+        /etc/init.d/melon-air start 2>/dev/null || true
         mv -f /usr/libexec/melon-air-sim.new /usr/libexec/melon-air-sim
         chmod 0644 /usr/share/melon-air/clash/.curlrc.new
         mv -f /usr/share/melon-air/clash/.curlrc.new /usr/share/melon-air/clash/.curlrc

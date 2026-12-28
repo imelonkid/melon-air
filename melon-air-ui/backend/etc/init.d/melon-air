@@ -1,0 +1,29 @@
+#!/bin/sh /etc/rc.common
+# Restore Melon Air nftables/ip-rule policies (Captive Portal, Clash allowlist, QoS) after boot.
+# Runs an initial restore immediately, then waits in background for mu300_vpn's
+# nftables table to appear so the direct-traffic bypass mark (0x100) is always
+# inserted into inet mu300_vpn forward even when Mihomo finishes starting late.
+
+START=99
+STOP=10
+
+start() {
+    [ -x /usr/libexec/rpcd/melonair ] || return 0
+    /usr/libexec/rpcd/melonair restore >/dev/null 2>&1 || true
+    (
+        i=0
+        while [ "$i" -lt 30 ]; do
+            if command -v nft >/dev/null 2>&1 && nft list chain inet mu300_vpn forward >/dev/null 2>&1; then
+                /usr/libexec/rpcd/melonair restore >/dev/null 2>&1 || true
+                exit 0
+            fi
+            sleep 2
+            i=$((i + 1))
+        done
+        /usr/libexec/rpcd/melonair restore >/dev/null 2>&1 || true
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+restart() {
+    start
+}
