@@ -1,0 +1,243 @@
+#!/bin/sh
+# Melon-Air Async Router SpeedTest Worker (OpenWrt)
+# - Runs asynchronously in the background, updating /var/run/melon-air/speedtest-live.json
+#   so the UI can poll live phase, Mbps, and sparkline samples without ever hitting ubus timeouts.
+# - "direct" mode resolves via WAN DNS and installs a temporary nftables output mark (0x2d0)
+#   so traffic 100% bypasses Mihomo TUN and measures true 5G cellular speed.
+# - "proxy" mode measures through Mihomo proxy and records the active Clash node name.
+
+set -u
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:/opt/mu300/bin"
+
+MODE="${1:-direct}"
+CUSTOM_URL="${2:-}"
+
+RUN_DIR="/var/run/melon-air"
+LIVE_JSON="$RUN_DIR/speedtest-live.json"
+HIST_JSONL="$RUN_DIR/speedtest.jsonl"
+HIST_FILE="$RUN_DIR/speedtest.json"
+PID_FILE="$RUN_DIR/speedtest.pid"
+mkdir -p "$RUN_DIR"
+chmod 700 "$RUN_DIR" 2>/dev/null || true
+
+cleanup() {
+    command -v nft >/dev/null 2>&1 && nft delete table inet melonair_speedtest 2>/dev/null || true
+    rm -f "$PID_FILE" "$RUN_DIR/st.dl.$$" "$RUN_DIR/st.ul.$$" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+echo "$$" > "$PID_FILE"
+
+json_esc() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/ /g' | tr -d '\r\n'
+}
+
+read_rf_tag() {
+    local sig rat band rsrp
+    sig=$(ubus -t 3 call mu300dash signal 2>/dev/null || true)
+    [ -n "$sig" ] || { echo ""; return; }
+    rat=$(printf '%s' "$sig" | jsonfilter -e '@.sig_src' 2>/dev/null || true)
+    band=$(printf '%s' "$sig" | jsonfilter -e '@.sig.band' 2>/dev/null || true)
+    rsrp=$(printf '%s' "$sig" | jsonfilter -e '@.sig.rsrp' 2>/dev/null || true)
+    case "$rat" in
+        nr|NR) rat="5G SA" ;;
+        lte|LTE) rat="4G LTE" ;;
+        *) rat="" ;;
+    esac
+    [ -n "$rsrp" ] && rsrp=$(awk -v v="$rsrp" 'BEGIN{printf "%.0f dBm", v}')
+    if [ -n "$rat" ] && [ -n "$band" ]; then
+        printf '%s · n%s%s' "$rat" "$band" "${rsrp:+ · $rsrp}"
+    elif [ -n "$rat" ]; then
+        printf '%s%s' "$rat" "${rsrp:+ · $rsrp}"
+    fi
+}
+
+read_proxy_node() {
+    local px node
+    px=$(ubus -t 4 call melonair mihomo_api '{"method":"GET","path":"/proxies","body":""}' 2>/dev/null || true)
+    [ -n "$px" ] || { echo ""; return; }
+    for grp in "🚀 节点选择" "PROXY" "Proxy" "节点选择" "悠兔"; do
+        node=$(printf '%s' "$px" | jsonfilter -e "@.data.proxies[\"$grp\"].now" 2>/dev/null || true)
+        [ -n "$node" ] && { printf '%s' "$node"; return; }
+    done
+    echo ""
+}
+
+history_json() {
+    if [ ! -s "$HIST_JSONL" ]; then
+        printf '[]'
+        return
+    fi
+    awk 'BEGIN{printf "["} NF{if(n++)printf ","; printf "%s",$0} END{printf "]"}' "$HIST_JSONL"
+}
+
+SAMPLES_CSV=""
+add_sample() {
+    local v="$1"
+    if [ -z "$SAMPLES_CSV" ]; then SAMPLES_CSV="$v"; else SAMPLES_CSV="$SAMPLES_CSV,$v"; fi
+}
+
+write_live() {
+    local running="$1" phase="$2" live_mbps="$3" res_d="$4" res_p="$5"
+    local tmp="$LIVE_JSON.tmp.$$"
+    local hist
+    hist=$(history_json)
+    printf '{"ok":1,"running":%s,"mode":"%s","phase":"%s","live_mbps":%s,"samples":[%s],"rf_tag":"%s","proxy_node":"%s","direct":%s,"proxy":%s,"history":%s}\n' \
+        "$running" "$(json_esc "$MODE")" "$(json_esc "$phase")" "${live_mbps:-0}" "$SAMPLES_CSV" \
+        "$(json_esc "$RF_TAG")" "$(json_esc "$PROXY_NODE")" "$res_d" "$res_p" "$hist" > "$tmp"
+    mv -f "$tmp" "$LIVE_JSON"
+}
+
+set_direct_mark_ip() {
+    local tip="$1"
+    command -v nft >/dev/null 2>&1 || return 0
+    nft delete table inet melonair_speedtest 2>/dev/null || true
+    [ -n "$tip" ] || return 0
+    nft add table inet melonair_speedtest 2>/dev/null || return 0
+    nft add chain inet melonair_speedtest output '{ type route hook output priority -150; policy accept; }' 2>/dev/null || true
+    nft add rule inet melonair_speedtest output ip daddr "$tip" meta mark set 0x000002d0 accept 2>/dev/null || true
+}
+
+resolve_direct_ip() {
+    local host="$1" wan_dns ip=""
+    wan_dns=$(awk '/^nameserver[ \t]+[0-9]+\./ { print $2; exit }' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null || true)
+    if [ -n "$wan_dns" ]; then
+        set_direct_mark_ip "$wan_dns"
+        ip=$(nslookup "$host" "$wan_dns" 2>/dev/null | awk '/^Address.*: [0-9]+\./ { print $NF; exit }' || true)
+    fi
+    if [ -z "$ip" ]; then
+        ip=$(nslookup "$host" 2>/dev/null | awk '/^Address.*: [0-9]+\./ { print $NF; exit }' || true)
+    fi
+    printf '%s' "$ip"
+}
+
+read_sipa_rx() {
+    cat /sys/class/net/sipa_eth0/statistics/rx_bytes 2>/dev/null || echo 0
+}
+read_sipa_tx() {
+    cat /sys/class/net/sipa_eth0/statistics/tx_bytes 2>/dev/null || echo 0
+}
+
+run_probe() {
+    local is_proxy="$1" dl_url="$2" ul_url="$3" server="$4" phase_prefix="$5"
+    local host ip resolve_arg="" proxy_arg=""
+    host=$(printf '%s' "$dl_url" | sed -E 's#^https?://([^/:]+).*#\1#')
+
+    if [ "$is_proxy" = "0" ]; then
+        ip=$(resolve_direct_ip "$host")
+        if [ -n "$ip" ]; then
+            set_direct_mark_ip "$ip"
+            resolve_arg="--resolve ${host}:443:${ip} --resolve ${host}:80:${ip}"
+        fi
+    else
+        nft delete table inet melonair_speedtest 2>/dev/null || true
+    fi
+
+    # 1. Ping & Jitter (3 lightweight HEAD probes)
+    write_live 1 "${phase_prefix}ping" 0 "$RES_D" "$RES_P"
+    local p1 p2 p3 t ping_ms jitter_ms
+    p1=$(curl -4 $resolve_arg -sS -I -o /dev/null --max-time 4 -w '%{time_connect}' "$dl_url" 2>/dev/null || echo 0)
+    p2=$(curl -4 $resolve_arg -sS -I -o /dev/null --max-time 4 -w '%{time_connect}' "$dl_url" 2>/dev/null || echo 0)
+    p3=$(curl -4 $resolve_arg -sS -I -o /dev/null --max-time 4 -w '%{time_connect}' "$dl_url" 2>/dev/null || echo 0)
+    ping_ms=$(awk -v a="$p1" -v b="$p2" -v c="$p3" 'BEGIN{
+        n=0; s=0;
+        if(a>0){s+=a;n++} if(b>0){s+=b;n++} if(c>0){s+=c;n++}
+        if(n==0) printf "0.0"; else printf "%.1f", (s/n)*1000
+    }')
+    jitter_ms=$(awk -v a="$p1" -v b="$p2" -v c="$p3" 'BEGIN{
+        d1=(a>b?a-b:b-a); d2=(b>c?b-c:c-b);
+        printf "%.1f", ((d1+d2)/2)*1000
+    }')
+
+    # 2. Download (6s window with live 0.6s sipa_eth0 sampling)
+    write_live 1 "${phase_prefix}download" 0 "$RES_D" "$RES_P"
+    local dl_out="$RUN_DIR/st.dl.$$"
+    : > "$dl_out"
+    curl -4 $resolve_arg -sS -o /dev/null --max-time 7 -w '%{speed_download}' "$dl_url" > "$dl_out" 2>/dev/null &
+    local cpid=$!
+    local prev_rx cur_rx inst_mbps tick=0
+    prev_rx=$(read_sipa_rx)
+    while kill -0 "$cpid" 2>/dev/null && [ "$tick" -lt 14 ]; do
+        sleep 1
+        cur_rx=$(read_sipa_rx)
+        inst_mbps=$(awk -v a="$prev_rx" -v b="$cur_rx" 'BEGIN{ d=b-a; if(d<0)d=0; printf "%.1f", (d*8)/1000000 }')
+        prev_rx=$cur_rx
+        add_sample "$inst_mbps"
+        write_live 1 "${phase_prefix}download" "$inst_mbps" "$RES_D" "$RES_P"
+        tick=$((tick + 1))
+    done
+    wait "$cpid" 2>/dev/null || true
+    local dl_bps dl_mbps
+    dl_bps=$(cat "$dl_out" 2>/dev/null || echo 0)
+    dl_mbps=$(awk -v b="${dl_bps:-0}" 'BEGIN{ printf "%.2f", (b*8)/1000000 }')
+
+    # 3. Upload (4s window with 2MB payload)
+    write_live 1 "${phase_prefix}upload" 0 "$RES_D" "$RES_P"
+    local ul_out="$RUN_DIR/st.ul.$$"
+    : > "$ul_out"
+    dd if=/dev/zero bs=65536 count=32 2>/dev/null | curl -4 $resolve_arg -sS -X POST --data-binary @- -o /dev/null --max-time 6 -w '%{speed_upload}' "$ul_url" > "$ul_out" 2>/dev/null &
+    cpid=$!
+    local prev_tx cur_tx
+    prev_tx=$(read_sipa_tx)
+    tick=0
+    while kill -0 "$cpid" 2>/dev/null && [ "$tick" -lt 10 ]; do
+        sleep 1
+        cur_tx=$(read_sipa_tx)
+        inst_mbps=$(awk -v a="$prev_tx" -v b="$cur_tx" 'BEGIN{ d=b-a; if(d<0)d=0; printf "%.1f", (d*8)/1000000 }')
+        prev_tx=$cur_tx
+        add_sample "$inst_mbps"
+        write_live 1 "${phase_prefix}upload" "$inst_mbps" "$RES_D" "$RES_P"
+        tick=$((tick + 1))
+    done
+    wait "$cpid" 2>/dev/null || true
+    local ul_bps ul_mbps
+    ul_bps=$(cat "$ul_out" 2>/dev/null || echo 0)
+    ul_mbps=$(awk -v b="${ul_bps:-0}" 'BEGIN{ printf "%.2f", (b*8)/1000000 }')
+
+    printf '{"ping_ms":%s,"jitter_ms":%s,"dl_mbps":%s,"ul_mbps":%s,"server":"%s"}' \
+        "$ping_ms" "$jitter_ms" "$dl_mbps" "$ul_mbps" "$(json_esc "$server")"
+}
+
+RF_TAG=$(read_rf_tag)
+PROXY_NODE=$(read_proxy_node)
+RES_D="null"
+RES_P="null"
+
+write_live 1 "ping" 0 "$RES_D" "$RES_P"
+
+# Choose endpoints
+DIRECT_DL="https://speed.cloudflare.com/__down?bytes=25000000"
+DIRECT_UL="https://speed.cloudflare.com/__up"
+DIRECT_SRV="speed.cloudflare.com (5G 直连)"
+PROXY_DL="https://speed.cloudflare.com/__down?bytes=25000000"
+PROXY_UL="https://speed.cloudflare.com/__up"
+PROXY_SRV="speed.cloudflare.com (Clash 代理)"
+
+if [ -n "$CUSTOM_URL" ]; then
+    DIRECT_DL="$CUSTOM_URL"
+    PROXY_DL="$CUSTOM_URL"
+    DIRECT_SRV=$(printf '%s' "$CUSTOM_URL" | sed -E 's#^https?://([^/:]+).*#\1#')
+    PROXY_SRV="$DIRECT_SRV"
+fi
+
+if [ "$MODE" = "direct" ] || [ "$MODE" = "both" ]; then
+    RES_D=$(run_probe 0 "$DIRECT_DL" "$DIRECT_UL" "$DIRECT_SRV" "")
+fi
+if [ "$MODE" = "proxy" ] || [ "$MODE" = "both" ]; then
+    local_pfx=""
+    [ "$MODE" = "both" ] && local_pfx="proxy_"
+    RES_P=$(run_probe 1 "$PROXY_DL" "$PROXY_UL" "$PROXY_SRV" "$local_pfx")
+fi
+
+NOW=$(date +%s)
+ENTRY=$(printf '{"ts":%s,"mode":"%s","rf_tag":"%s","proxy_node":"%s","direct":%s,"proxy":%s}' \
+    "$NOW" "$(json_esc "$MODE")" "$(json_esc "$RF_TAG")" "$(json_esc "$PROXY_NODE")" "$RES_D" "$RES_P")
+
+TMP_H="$HIST_JSONL.tmp.$$"
+{ printf '%s\n' "$ENTRY"; [ -r "$HIST_JSONL" ] && head -n 9 "$HIST_JSONL"; } > "$TMP_H"
+mv -f "$TMP_H" "$HIST_JSONL"
+history_json > "$HIST_FILE" 2>/dev/null || true
+
+FINAL_DL=$(printf '%s' "$RES_D" | jsonfilter -e '@.dl_mbps' 2>/dev/null || true)
+[ -z "$FINAL_DL" ] && FINAL_DL=$(printf '%s' "$RES_P" | jsonfilter -e '@.dl_mbps' 2>/dev/null || echo 0)
+write_live 0 "done" "${FINAL_DL:-0}" "$RES_D" "$RES_P"

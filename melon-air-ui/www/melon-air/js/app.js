@@ -760,18 +760,72 @@ function openHelpPopover(key, anchorEl) {
 // ============ Built-in SpeedTest Modal ============
 let stMode = 'direct';
 let stPollTimer = null;
+let stLastResult = null;
+
+const ST_PHASE_LABELS = {
+  idle: { text: '待开始', pill: 'gray' },
+  ping: { text: '测延迟中…', pill: 'amber' },
+  download: { text: '下行测速中', pill: 'green' },
+  upload: { text: '上行测速中', pill: 'blue' },
+  proxy_ping: { text: '测代理延迟…', pill: 'amber' },
+  proxy_download: { text: '代理下行中', pill: 'blue' },
+  proxy_upload: { text: '代理上行中', pill: 'blue' },
+  done: { text: '测速完成 ✓', pill: 'green' }
+};
 
 function formatStVal(v, unit) {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '--';
   return `${Number(v).toFixed(unit === 'ms' ? 1 : 2)} ${unit}`;
 }
 
+function renderStSparkline(samples = [], isUpload = false) {
+  const host = document.getElementById('st-live-wave');
+  if (!host) return;
+  const w = 480, h = 52;
+  const vals = Array.isArray(samples) && samples.length ? samples.map(Number) : [0, 0];
+  const max = Math.max(10, ...vals) * 1.15;
+  const step = vals.length > 1 ? w / (vals.length - 1) : w;
+  const pts = vals.map((v, i) => `${(i * step).toFixed(1)},${(h - 4 - (Math.max(0, v) / max) * (h - 10)).toFixed(1)}`).join(' ');
+  const color = isUpload ? 'var(--blue)' : 'var(--brand)';
+  host.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="width:100%;height:${h}px;display:block">
+    <line x1="0" y1="${h - 4}" x2="${w}" y2="${h - 4}" stroke="var(--line)" stroke-width="1"/>
+    <polyline fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${pts}"/>
+  </svg>`;
+}
+
 function renderSpeedTestData(data) {
   if (!data) return;
-  const src = data.last || data.result || data.latest || data;
+  const running = Boolean(data.running);
+  const src = running ? data : (data.last || data.result || data.latest || data);
+  if (!running && (src.direct || src.proxy || src.dl_mbps !== undefined)) stLastResult = src;
+
   const direct = src.direct || (src.mode === 'direct' && src.dl_mbps !== undefined ? src : null);
   const proxy = src.proxy || (src.mode === 'proxy' && src.dl_mbps !== undefined ? src : null);
   const primary = direct || proxy || (src.ping_ms !== undefined || src.dl_mbps !== undefined ? src : null);
+
+  // Live speedometer & phase pill
+  const liveNumEl = document.getElementById('st-live-num');
+  const phasePill = document.getElementById('st-phase-pill');
+  const envTag = document.getElementById('st-env-tag');
+  const phaseKey = running ? (data.phase || 'download') : (primary ? 'done' : 'idle');
+  const ph = ST_PHASE_LABELS[phaseKey] || ST_PHASE_LABELS.idle;
+  if (phasePill) {
+    phasePill.textContent = ph.text;
+    phasePill.className = `pill ${ph.pill}`;
+  }
+  const liveVal = running
+    ? Number(data.live_mbps || 0)
+    : Number(primary?.dl_mbps ?? 0);
+  if (liveNumEl) liveNumEl.textContent = Number.isFinite(liveVal) ? liveVal.toFixed(1) : '0.0';
+  if (envTag) {
+    const parts = [];
+    if (data.rf_tag || src.rf_tag) parts.push(data.rf_tag || src.rf_tag);
+    if ((data.mode === 'proxy' || data.mode === 'both' || src.mode === 'proxy' || src.mode === 'both') && (data.proxy_node || src.proxy_node)) {
+      parts.push(`节点: ${data.proxy_node || src.proxy_node}`);
+    }
+    envTag.textContent = parts.join(' · ') || '5G / Clash 状态就绪';
+  }
+  renderStSparkline(data.samples || (primary?.dl_mbps ? [0, primary.dl_mbps * 0.55, primary.dl_mbps * 0.9, primary.dl_mbps] : []), phaseKey.includes('upload'));
 
   const pingEl = document.getElementById('st-ping');
   const jitEl = document.getElementById('st-jitter');
@@ -784,6 +838,9 @@ function renderSpeedTestData(data) {
     if (ulEl) ulEl.textContent = formatStVal(primary.ul_mbps, 'Mbps');
   }
 
+  const aiBtn = document.getElementById('st-ask-ai');
+  if (aiBtn) aiBtn.style.display = (!running && stLastResult) ? '' : 'none';
+
   const cmpBox = document.getElementById('st-compare-box');
   if (cmpBox) {
     if (direct && proxy) {
@@ -791,12 +848,12 @@ function renderSpeedTestData(data) {
       cmpBox.innerHTML = `
         <div class="grid-2" style="gap:10px">
           <div class="card" style="padding:10px 12px;background:var(--surface-soft)">
-            <div style="font-size:11.5px;font-weight:700;margin-bottom:4px">5G 蜂窝直连</div>
-            <div class="num" style="font-size:12px;color:var(--ink-2)">↓ ${escapeHtml(formatStVal(direct.dl_mbps, 'Mbps'))} · ↑ ${escapeHtml(formatStVal(direct.ul_mbps, 'Mbps'))} · ${escapeHtml(formatStVal(direct.ping_ms, 'ms'))}</div>
+            <div style="font-size:11.5px;font-weight:700;margin-bottom:4px">5G 真直连 ${src.rf_tag ? `<span style="font-weight:400;color:var(--muted)">· ${escapeHtml(src.rf_tag)}</span>` : ''}</div>
+            <div class="num" style="font-size:12px;color:var(--ink-2)">↓ <b>${escapeHtml(formatStVal(direct.dl_mbps, 'Mbps'))}</b> · ↑ ${escapeHtml(formatStVal(direct.ul_mbps, 'Mbps'))} · ${escapeHtml(formatStVal(direct.ping_ms, 'ms'))}</div>
           </div>
           <div class="card" style="padding:10px 12px;background:var(--brand-soft);border-color:var(--brand-border)">
-            <div style="font-size:11.5px;font-weight:700;margin-bottom:4px">Clash 代理出口</div>
-            <div class="num" style="font-size:12px;color:var(--ink-2)">↓ ${escapeHtml(formatStVal(proxy.dl_mbps, 'Mbps'))} · ↑ ${escapeHtml(formatStVal(proxy.ul_mbps, 'Mbps'))} · ${escapeHtml(formatStVal(proxy.ping_ms, 'ms'))}</div>
+            <div style="font-size:11.5px;font-weight:700;margin-bottom:4px">Clash 代理 ${src.proxy_node ? `<span style="font-weight:400;color:var(--muted)">· ${escapeHtml(src.proxy_node)}</span>` : ''}</div>
+            <div class="num" style="font-size:12px;color:var(--ink-2)">↓ <b>${escapeHtml(formatStVal(proxy.dl_mbps, 'Mbps'))}</b> · ↑ ${escapeHtml(formatStVal(proxy.ul_mbps, 'Mbps'))} · ${escapeHtml(formatStVal(proxy.ping_ms, 'ms'))}</div>
           </div>
         </div>`;
     } else {
@@ -810,14 +867,17 @@ function renderSpeedTestData(data) {
     if (!history.length) {
       histHost.innerHTML = '<div style="font-size:12px;color:var(--subtle)">暂无测速记录</div>';
     } else {
-      histHost.innerHTML = history.slice(0, 5).map(h => {
+      histHost.innerHTML = history.slice(0, 10).map(h => {
         const modeLbl = h.mode === 'proxy' ? 'Clash 代理' : h.mode === 'both' ? '双链路' : '5G 直连';
-        const ts = h.time || (h.ts ? new Date(h.ts * 1000).toLocaleTimeString() : '');
+        const ts = h.time || (h.ts ? new Date(h.ts * 1000).toLocaleTimeString('zh-CN', { hour12: false }) : '');
         const m = h.direct || h.proxy || h;
+        const extra = h.mode === 'both' && h.direct && h.proxy
+          ? `直连 ${formatStVal(h.direct.dl_mbps, 'Mbps')} / 代理 ${formatStVal(h.proxy.dl_mbps, 'Mbps')}`
+          : `↓ ${formatStVal(m.dl_mbps, 'Mbps')} · ↑ ${formatStVal(m.ul_mbps, 'Mbps')} · ${formatStVal(m.ping_ms, 'ms')}`;
         return `
           <div class="st-hist-row">
             <span><span class="pill ${h.mode === 'proxy' ? 'blue' : 'green'}" style="font-size:10.5px;padding:1px 7px;margin-right:6px">${modeLbl}</span>${escapeHtml(ts)}</span>
-            <span>↓ <b>${escapeHtml(formatStVal(m.dl_mbps, 'Mbps'))}</b> · ↑ ${escapeHtml(formatStVal(m.ul_mbps, 'Mbps'))} · ${escapeHtml(formatStVal(m.ping_ms, 'ms'))}</span>
+            <span><b>${escapeHtml(extra)}</b></span>
           </div>`;
       }).join('');
     }
@@ -838,6 +898,7 @@ export async function openSpeedTestModal(initialMode = null) {
     });
   }
   modal.classList.add('open');
+  renderStSparkline([]);
   try {
     const res = await ubus.call('melonair', 'speedtest_status', {}, { suppressAuthPrompt: true });
     renderSpeedTestData(res);
@@ -849,14 +910,29 @@ export async function openSpeedTestModal(initialMode = null) {
 async function runSpeedTest() {
   const btn = document.getElementById('st-run-btn');
   const statusEl = document.getElementById('st-status-bar');
+  const srcSel = document.getElementById('st-source-sel');
+  const customUrlEl = document.getElementById('st-custom-url');
   if (!btn || !statusEl) return;
+
+  let url = '';
+  if (srcSel?.value === 'custom') {
+    url = (customUrlEl?.value || '').trim();
+    if (!/^https:\/\/.+/.test(url)) {
+      toast('请输入有效的 https:// 测速链接', 'warn');
+      return;
+    }
+  } else if (srcSel && srcSel.value !== 'auto') {
+    url = srcSel.value;
+  }
 
   btn.disabled = true;
   btn.textContent = '测速中…';
-  statusEl.textContent = `正在路由器本机实测（模式：${stMode === 'both' ? '5G 直连 + Clash 代理对比' : stMode === 'proxy' ? 'Clash 代理' : '5G 蜂窝直连'}），请稍候…`;
+  statusEl.textContent = `正在路由器本机实测（${stMode === 'both' ? '5G 真直连 + Clash 代理双链路' : stMode === 'proxy' ? 'Clash 代理出口' : '5G 真直连'}）…`;
 
   try {
-    const res = await ubus.call('melonair', 'speedtest_run', { mode: stMode }, { timeoutMs: 90000 });
+    const payload = { mode: stMode };
+    if (url) payload.url = url;
+    const res = await ubus.call('melonair', 'speedtest_run', payload, { timeoutMs: 90000 });
     if (res && res.ok === 0) {
       statusEl.textContent = `测速失败：${res.error || '未知错误'}`;
       toast(res.error || '测速失败', 'error');
@@ -865,6 +941,7 @@ async function runSpeedTest() {
       return;
     }
     if (res && res.running) {
+      renderSpeedTestData(res);
       stopSpeedTestPoll();
       stPollTimer = setInterval(async () => {
         try {
@@ -873,6 +950,7 @@ async function runSpeedTest() {
           if (!st.running) {
             stopSpeedTestPoll();
             statusEl.textContent = '测速完成 ✓';
+            logEvent('speedtest', `mode=${stMode}`);
             btn.disabled = false;
             btn.textContent = '开始测速';
           }
@@ -881,7 +959,7 @@ async function runSpeedTest() {
           btn.disabled = false;
           btn.textContent = '开始测速';
         }
-      }, 1200);
+      }, 450);
     } else {
       renderSpeedTestData(res);
       statusEl.textContent = '测速完成 ✓';
@@ -1701,6 +1779,24 @@ async function bootstrap() {
     document.getElementById('speedtest-modal')?.classList.remove('open');
   });
   document.getElementById('st-run-btn')?.addEventListener('click', runSpeedTest);
+  document.getElementById('st-source-sel')?.addEventListener('change', e => {
+    const customIn = document.getElementById('st-custom-url');
+    if (customIn) customIn.style.display = e.target.value === 'custom' ? '' : 'none';
+  });
+  document.getElementById('st-ask-ai')?.addEventListener('click', () => {
+    document.getElementById('speedtest-modal')?.classList.remove('open');
+    const summary = stLastResult ? JSON.stringify({
+      mode: stLastResult.mode,
+      rf: stLastResult.rf_tag,
+      node: stLastResult.proxy_node,
+      direct: stLastResult.direct,
+      proxy: stLastResult.proxy
+    }) : '';
+    openAiDrawer({
+      title: '✦ AI 测速诊断分析',
+      prompt: `请结合我刚刚的测速结果与实时 5G/Clash 状态分析网速是否正常、瓶颈在哪里以及优化建议：${summary}`
+    });
+  });
   document.querySelectorAll('#st-mode-seg button').forEach(btn => {
     btn.addEventListener('click', () => {
       stMode = btn.dataset.stMode || 'direct';

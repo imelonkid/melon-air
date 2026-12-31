@@ -579,9 +579,9 @@ const wifiPage = {
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
                 <input class="input portal-in-name" value="${escapeAttr(g.name || '')}" placeholder="备注名" style="width:120px;padding:4px 8px;font-size:12px" />
                 <select class="select sm portal-in-limit">
-                  <option value="0">不限速</option>
+                  <option value="0" selected>不限速</option>
                   <option value="5">限速 5M</option>
-                  <option value="10" selected>限速 10M</option>
+                  <option value="10">限速 10M</option>
                   <option value="20">限速 20M</option>
                   <option value="50">限速 50M</option>
                 </select>

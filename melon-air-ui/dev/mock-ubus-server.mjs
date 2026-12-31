@@ -520,12 +520,21 @@ function createInitialState() {
     },
     speedtest: {
       running: 0,
+      phase: 'idle',
+      live_mbps: 0,
+      samples: [],
+      mode: 'direct',
+      rf_tag: '5G SA · n41 · -85 dBm',
+      proxy_node: '🇯🇵 日本 02',
+      started_at: 0,
       history: [
         {
           ts: nowSec() - 3600,
           mode: 'both',
-          direct: { ping_ms: 27.1, jitter_ms: 3.4, dl_mbps: 188.4, ul_mbps: 41.2, server: 'speed.cloudflare.com' },
-          proxy: { ping_ms: 51.3, jitter_ms: 6.1, dl_mbps: 118.9, ul_mbps: 29.5, server: 'speed.cloudflare.com' },
+          rf_tag: '5G SA · n41 · -85 dBm',
+          proxy_node: '🇯🇵 日本 02',
+          direct: { ping_ms: 21.4, jitter_ms: 2.8, dl_mbps: 368.5, ul_mbps: 62.4, server: '国内 5G 直连源' },
+          proxy: { ping_ms: 48.3, jitter_ms: 5.1, dl_mbps: 146.2, ul_mbps: 34.8, server: 'speed.cloudflare.com' },
         },
       ],
     },
@@ -1768,18 +1777,107 @@ function handleMelonair(method, params = {}) {
       return { ubusCode: 0, payload: { ok: 1, reply, model: state.ai.model, proposed_actions } };
     }
     case 'speedtest_run': {
-      const mode = ['direct', 'proxy', 'both'].includes(String(params.mode)) ? String(params.mode) : 'both';
-      const ts = nowSec();
-      const direct = (mode === 'direct' || mode === 'both')
-        ? { ping_ms: 26.4, jitter_ms: 3.8, dl_mbps: 194.2, ul_mbps: 44.8, server: 'speed.cloudflare.com' }
-        : null;
-      const proxy = (mode === 'proxy' || mode === 'both') && state.vpn.running
-        ? { ping_ms: 48.2, jitter_ms: 5.4, dl_mbps: 126.5, ul_mbps: 31.2, server: 'speed.cloudflare.com' }
-        : null;
-      const run = { ts, mode, direct, proxy };
-      state.speedtest.history.unshift(run);
-      state.speedtest.history = state.speedtest.history.slice(0, 5);
-      return { ubusCode: 0, payload: { ok: 1, ...run, history: state.speedtest.history } };
+      const mode = ['direct', 'proxy', 'both'].includes(String(params.mode)) ? String(params.mode) : 'direct';
+      const customUrl = String(params.url || '').trim();
+      const rfTag = `5G SA · n${state.signal?.nr?.band || 78} · ${state.signal?.nr?.rsrp ?? -85} dBm`;
+      const proxyNode = state.mihomo?.proxies?.PROXY?.now || '🇯🇵 日本 02';
+      const st = state.speedtest;
+      if (st._timer) { clearInterval(st._timer); st._timer = null; }
+      st.running = 1;
+      st.mode = mode;
+      st.phase = 'ping';
+      st.live_mbps = 0;
+      st.samples = [];
+      st.rf_tag = rfTag;
+      st.proxy_node = proxyNode;
+      st.direct = null;
+      st.proxy = null;
+      st.started_at = Date.now();
+
+      const steps = mode === 'both'
+        ? [
+            { phase: 'ping', mbps: 0, direct: { ping_ms: 19.6, jitter_ms: 2.3 } },
+            { phase: 'download', mbps: 128.4 },
+            { phase: 'download', mbps: 265.8 },
+            { phase: 'download', mbps: 354.2 },
+            { phase: 'download', mbps: 389.6 },
+            { phase: 'download', mbps: 396.4 },
+            { phase: 'upload', mbps: 38.2 },
+            { phase: 'upload', mbps: 64.7 },
+            { phase: 'upload', mbps: 71.5, direct: { ping_ms: 19.6, jitter_ms: 2.3, dl_mbps: 392.4, ul_mbps: 68.9, server: customUrl || '国内 5G 直连源' } },
+            { phase: 'proxy_ping', mbps: 0 },
+            { phase: 'proxy_download', mbps: 72.1 },
+            { phase: 'proxy_download', mbps: 131.5 },
+            { phase: 'proxy_download', mbps: 158.4 },
+            { phase: 'proxy_upload', mbps: 29.4 },
+            { phase: 'proxy_upload', mbps: 39.8 },
+          ]
+        : mode === 'proxy'
+          ? [
+              { phase: 'ping', mbps: 0 },
+              { phase: 'download', mbps: 68.5 },
+              { phase: 'download', mbps: 124.2 },
+              { phase: 'download', mbps: 152.8 },
+              { phase: 'download', mbps: 161.4 },
+              { phase: 'upload', mbps: 28.6 },
+              { phase: 'upload', mbps: 41.2 },
+            ]
+          : [
+              { phase: 'ping', mbps: 0 },
+              { phase: 'download', mbps: 145.2 },
+              { phase: 'download', mbps: 284.6 },
+              { phase: 'download', mbps: 368.9 },
+              { phase: 'download', mbps: 402.5 },
+              { phase: 'download', mbps: 398.1 },
+              { phase: 'upload', mbps: 42.3 },
+              { phase: 'upload', mbps: 67.8 },
+              { phase: 'upload', mbps: 73.2 },
+            ];
+
+      let idx = 0;
+      st._timer = setInterval(() => {
+        if (idx < steps.length) {
+          const cur = steps[idx++];
+          st.phase = cur.phase;
+          const jitter = cur.mbps > 0 ? Number((cur.mbps + (Math.random() - 0.5) * 14).toFixed(1)) : 0;
+          st.live_mbps = Math.max(0, jitter);
+          if (cur.mbps > 0) st.samples = [...st.samples.slice(-23), st.live_mbps];
+          if (cur.direct) st.direct = cur.direct;
+          return;
+        }
+        clearInterval(st._timer);
+        st._timer = null;
+        const ts = nowSec();
+        const direct = (mode === 'direct' || mode === 'both')
+          ? { ping_ms: 19.6, jitter_ms: 2.3, dl_mbps: 392.4, ul_mbps: 68.9, server: customUrl || '国内 5G 直连源' }
+          : null;
+        const proxy = (mode === 'proxy' || mode === 'both') && state.vpn.running
+          ? { ping_ms: 46.8, jitter_ms: 4.9, dl_mbps: 158.4, ul_mbps: 39.8, server: customUrl || 'speed.cloudflare.com' }
+          : null;
+        const run = { ts, mode, rf_tag: rfTag, proxy_node: proxyNode, direct, proxy };
+        st.direct = direct;
+        st.proxy = proxy;
+        st.running = 0;
+        st.phase = 'done';
+        st.live_mbps = (direct || proxy)?.dl_mbps || 0;
+        st.history.unshift(run);
+        st.history = st.history.slice(0, 10);
+      }, 360);
+
+      return {
+        ubusCode: 0,
+        payload: {
+          ok: 1,
+          running: 1,
+          mode,
+          phase: 'ping',
+          live_mbps: 0,
+          samples: [],
+          rf_tag: rfTag,
+          proxy_node: proxyNode,
+          history: st.history,
+        },
+      };
     }
     case 'speedtest_status':
       return {
@@ -1787,6 +1885,14 @@ function handleMelonair(method, params = {}) {
         payload: {
           ok: 1,
           running: state.speedtest.running,
+          mode: state.speedtest.mode,
+          phase: state.speedtest.phase,
+          live_mbps: state.speedtest.live_mbps,
+          samples: state.speedtest.samples,
+          rf_tag: state.speedtest.rf_tag,
+          proxy_node: state.speedtest.proxy_node,
+          direct: state.speedtest.direct || null,
+          proxy: state.speedtest.proxy || null,
           last: state.speedtest.history[0] || null,
           history: state.speedtest.history,
         },

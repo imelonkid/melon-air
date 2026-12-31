@@ -193,25 +193,48 @@
 
   <!-- Built-in SpeedTest Modal -->
   <div class="center-modal" id="speedtest-modal">
-    <div class="modal-box" style="max-width:540px">
+    <div class="modal-box" style="max-width:560px">
       <div class="card-hd" style="margin-bottom:12px">
         <div>
           <span class="card-title">⚡ 内置一键测网速 (Speed Test)</span>
-          <div class="card-sub" style="margin-top:2px">路由器真机 curl 实测，支持对比 5G 直连与 Clash 代理链路</div>
+          <div class="card-sub" style="margin-top:2px">路由器真机实测 · 5G 真直连（绕过 Clash）与代理链路对比</div>
         </div>
         <button class="btn sm" id="st-close" type="button">关闭</button>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap">
         <div class="seg" id="st-mode-seg">
-          <button data-st-mode="direct" class="active" type="button">5G 直连</button>
+          <button data-st-mode="direct" class="active" type="button">5G 真直连</button>
           <button data-st-mode="proxy" type="button">Clash 代理</button>
           <button data-st-mode="both" type="button">双链路对比</button>
         </div>
         <button class="btn primary" id="st-run-btn" type="button">开始测速</button>
       </div>
 
-      <div id="st-status-bar" style="font-size:12px;color:var(--muted);margin-bottom:12px">点击「开始测速」实测当前真实带宽与延迟</div>
+      <div class="st-src-row">
+        <select class="select sm" id="st-source-sel" aria-label="测速源">
+          <option value="auto" selected>智能选源（国内直连 / 海外代理）</option>
+          <option value="https://speed.cloudflare.com/__down?bytes=20000000">Cloudflare（全球节点）</option>
+          <option value="custom">自定义 HTTPS 测速链接…</option>
+        </select>
+        <input class="input sm num" id="st-custom-url" placeholder="https://example.com/test.bin" style="display:none;flex:1" autocomplete="off" />
+      </div>
+
+      <!-- Hero Live Speedometer + Sparkline -->
+      <div class="st-hero">
+        <div class="st-hero-top">
+          <div class="st-hero-val num">
+            <span id="st-live-num">0.0</span>
+            <small>Mbps</small>
+          </div>
+          <div style="text-align:right">
+            <span class="pill gray" id="st-phase-pill" style="font-size:11px">待开始</span>
+            <div class="st-hero-meta num" id="st-env-tag">5G / Clash 状态就绪</div>
+          </div>
+        </div>
+        <div class="st-wave" id="st-live-wave"></div>
+        <div id="st-status-bar" style="font-size:11.5px;color:var(--muted);margin-top:6px">点击「开始测速」实测当前真实带宽与延迟</div>
+      </div>
 
       <div class="st-metrics num" id="st-metrics">
         <div class="st-metric"><span>延迟 Ping</span><b id="st-ping">--</b></div>
@@ -223,8 +246,11 @@
       <div id="st-compare-box" style="display:none;margin-top:12px"></div>
 
       <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
-        <div style="font-size:12px;font-weight:650;color:var(--muted);margin-bottom:8px">最近测速记录</div>
-        <div id="st-history" class="num" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow-y:auto"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px">
+          <span style="font-size:12px;font-weight:650;color:var(--muted)">最近测速记录</span>
+          <button class="btn sm" id="st-ask-ai" type="button" style="display:none">✦ 让 AI 分析这次测速</button>
+        </div>
+        <div id="st-history" class="num" style="display:flex;flex-direction:column;gap:6px;max-height:168px;overflow-y:auto"></div>
       </div>
     </div>
   </div>
