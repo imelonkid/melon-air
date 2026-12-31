@@ -87,6 +87,7 @@ function renderShell(container) {
           <span style="font-size:15px;font-weight:600;color:var(--ink-2)">总流量速率：</span>
           <span class="speed-dl" id="ov-live-dl">${speedValue('↓', lastRxBps)}</span>
           <span class="speed-ul" id="ov-live-ul">${speedValue('↑', lastTxBps)}</span>
+          <button class="btn sm desktop-only" id="ov-hero-speedtest" type="button" style="margin-left:auto">⚡ 一键测速</button>
         </div>
         <div class="mobile-only" id="ov-chart">${renderWaveSvg(dlHist, [], true)}</div>
         <div class="wave-wrap desktop-only" id="ov-wave-box">${renderWaveSvg(dlHist, ulHist)}</div>
@@ -211,6 +212,7 @@ function renderShell(container) {
   container.querySelector('#ov-q-sms')?.addEventListener('click', () => navigate('sms', 'inbox'));
   container.querySelector('#ov-q-ai')?.addEventListener('click', () => openAiDrawer());
   container.querySelector('#ov-q-speedtest')?.addEventListener('click', () => openSpeedTestModal());
+  container.querySelector('#ov-hero-speedtest')?.addEventListener('click', () => openSpeedTestModal());
 
   container.querySelector('#ov-profile').onclick = () => navigate('network');
   container.querySelector('#ov-connected').onclick = () => navigate('wifi', 'clients');

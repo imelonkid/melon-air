@@ -87,7 +87,7 @@ do_uninstall() {
             rm -f /etc/init.d/melon-air
         fi
         rm -rf /www/melon-air /www/melon-air.new /www/melon-air.old
-        rm -f /www/cgi-bin/melon-air-peer /www/cgi-bin/melon-air-captive /usr/libexec/rpcd/melonair /usr/libexec/melon-air-sub /usr/libexec/melon-air-agent /usr/share/rpcd/acl.d/melon-air.json /usr/share/melon-air/clash/.curlrc
+        rm -f /www/cgi-bin/melon-air-peer /www/cgi-bin/melon-air-captive /usr/libexec/rpcd/melonair /usr/libexec/melon-air-sub /usr/libexec/melon-air-agent /usr/libexec/melon-air-speedtest /usr/share/rpcd/acl.d/melon-air.json /usr/share/melon-air/clash/.curlrc
         if [ "$(uci -q get uhttpd.main.error_page 2>/dev/null)" = "/cgi-bin/melon-air-captive" ]; then
             uci -q delete uhttpd.main.error_page 2>/dev/null || true
             uci -q commit uhttpd 2>/dev/null || true
@@ -117,6 +117,7 @@ do_install() {
     local rpcd_src="$SCRIPT_DIR/usr/libexec/rpcd/melonair"
     local sub_src="$SCRIPT_DIR/usr/libexec/melon-air-sub"
     local agent_src="$SCRIPT_DIR/usr/libexec/melon-air-agent"
+    local speedtest_src="$SCRIPT_DIR/usr/libexec/melon-air-speedtest"
     local acl_src="$SCRIPT_DIR/usr/share/rpcd/acl.d/melon-air.json"
     local curl_src="$SCRIPT_DIR/usr/share/melon-air/clash/.curlrc"
 
@@ -125,6 +126,7 @@ do_install() {
     [ -f "$rpcd_src" ] || { echo "Missing $rpcd_src" >&2; exit 1; }
     [ -f "$sub_src" ]  || { echo "Missing $sub_src" >&2; exit 1; }
     [ -f "$agent_src" ] || { echo "Missing $agent_src" >&2; exit 1; }
+    [ -f "$speedtest_src" ] || { echo "Missing $speedtest_src" >&2; exit 1; }
     [ -f "$acl_src" ]  || { echo "Missing $acl_src" >&2; exit 1; }
     [ -f "$curl_src" ] || { echo "Missing $curl_src" >&2; exit 1; }
     [ -d "$www_src" ]  || { echo "Missing $www_src (frontend assets not built yet)" >&2; exit 1; }
@@ -133,6 +135,7 @@ do_install() {
     sh -n "$peer_src"
     sh -n "$captive_src"
     sh -n "$rpcd_src"
+    sh -n "$speedtest_src"
     sh -n "$SCRIPT_DIR/usr/libexec/melon-air-sim"
     sh -n "$SCRIPT_DIR/etc/init.d/melon-air-sim"
     sh -n "$SCRIPT_DIR/etc/init.d/melon-air"
@@ -156,6 +159,7 @@ do_install() {
     run_scp "$rpcd_src" "$TARGET:/usr/libexec/rpcd/melonair.new"
     run_scp "$sub_src"  "$TARGET:/usr/libexec/melon-air-sub.new"
     run_scp "$agent_src" "$TARGET:/usr/libexec/melon-air-agent.new"
+    run_scp "$speedtest_src" "$TARGET:/usr/libexec/melon-air-speedtest.new"
     run_scp "$acl_src"  "$TARGET:/usr/share/rpcd/acl.d/melon-air.json.new"
     run_scp "$curl_src" "$TARGET:/usr/share/melon-air/clash/.curlrc.new"
 
@@ -187,9 +191,10 @@ do_install() {
         mv -f /usr/libexec/melon-air-sim.new /usr/libexec/melon-air-sim
         chmod 0644 /usr/share/melon-air/clash/.curlrc.new
         mv -f /usr/share/melon-air/clash/.curlrc.new /usr/share/melon-air/clash/.curlrc
-        chmod 0755 /usr/libexec/melon-air-sub.new /usr/libexec/melon-air-agent.new
+        chmod 0755 /usr/libexec/melon-air-sub.new /usr/libexec/melon-air-agent.new /usr/libexec/melon-air-speedtest.new
         mv -f /usr/libexec/melon-air-sub.new /usr/libexec/melon-air-sub
         mv -f /usr/libexec/melon-air-agent.new /usr/libexec/melon-air-agent
+        mv -f /usr/libexec/melon-air-speedtest.new /usr/libexec/melon-air-speedtest
         mv -f /usr/libexec/rpcd/melonair.new /usr/libexec/rpcd/melonair
         mv -f /usr/share/rpcd/acl.d/melon-air.json.new /usr/share/rpcd/acl.d/melon-air.json
         rm -rf /www/melon-air.old

@@ -428,6 +428,19 @@ m_client_limit_set() {
     chmod 600 "$tmp" 2>/dev/null
     mv -f "$tmp" "$QOS_CONF"
 
+    # Keep portal.conf limit_mbps (col 3) in sync so UI & reboots never revert to stale approval limit
+    if [ -r "$PORTAL_CONF" ]; then
+        local ptmp="$CONF_DIR/portal.conf.qos.$$"
+        (umask 077; awk -F'\t' -v OFS='\t' -v ip="$ip" -v mac="$mac" -v lim="$lim" '
+            NF >= 6 && $1 !~ /^#/ {
+                if ((mac != "-" && tolower($1) == mac) || ($2 == ip)) $3 = lim
+            }
+            { print }
+        ' "$PORTAL_CONF" > "$ptmp")
+        chmod 600 "$ptmp" 2>/dev/null
+        mv -f "$ptmp" "$PORTAL_CONF"
+    fi
+
     if apply_qos_all; then
         printf '{"ok":1,"mac":%s,"ip":%s,"limit_mbps":%d,"backend":%s}\n' \
             "$(json_str "$mac")" "$(json_str "$ip")" "$lim" "$(json_str "$QOS_BACKEND")"
@@ -443,19 +456,29 @@ apply_bypass_all() {
     local applied=0 ip
     BYPASS_BACKEND=none
 
-    # 1. nftables: mark non-Clash LAN traffic 0x100 so it passes mu300_vpn kill-switch forward chain
+    # 1. nftables: mark non-Clash LAN traffic (IPv4 + IPv6) 0x100 so it bypasses Mihomo TUN
+    #    and passes mu300_vpn kill-switch forward chain
     if command -v nft >/dev/null 2>&1; then
         nft delete table inet melonair_bypass 2>/dev/null || true
         if nft add table inet melonair_bypass 2>/dev/null &&
            nft add set inet melonair_bypass clash_allow_v4 '{ type ipv4_addr; }' 2>/dev/null &&
+           nft add set inet melonair_bypass clash_allow_mac '{ type ether_addr; }' 2>/dev/null &&
            nft add chain inet melonair_bypass prerouting '{ type filter hook prerouting priority -150; policy accept; }' 2>/dev/null; then
             if [ -s "$CLASH_ALLOW_CONF" ]; then
                 while read -r ip; do
                     case $ip in ''|'#'*) continue ;; esac
                     nft add element inet melonair_bypass clash_allow_v4 "{ $ip }" 2>/dev/null || true
+                    resolve_arp_pair "$ip" ''
+                    if [ -z "$R_MAC" ] && [ -r "$PORTAL_CONF" ]; then
+                        R_MAC=$(awk -F'\t' -v ip="$ip" '$2 == ip { print tolower($1); exit }' "$PORTAL_CONF" 2>/dev/null)
+                    fi
+                    if [ -n "$R_MAC" ] && allowed "$R_MAC" "$MAC_ERE"; then
+                        nft add element inet melonair_bypass clash_allow_mac "{ $R_MAC }" 2>/dev/null || true
+                    fi
                 done < "$CLASH_ALLOW_CONF"
             fi
             nft add rule inet melonair_bypass prerouting ip saddr "$LAN_SUBNET" ip saddr != @clash_allow_v4 meta mark set 0x00000100 accept 2>/dev/null || true
+            nft add rule inet melonair_bypass prerouting iifname "\"$LAN_IFACE\"" meta nfproto ipv6 ether saddr != @clash_allow_mac meta mark set 0x00000100 accept 2>/dev/null || true
             # Allow marked direct LAN traffic through mu300_vpn forward kill-switch (idempotent)
             if nft list chain inet mu300_vpn forward >/dev/null 2>&1; then
                 if ! nft list chain inet mu300_vpn forward 2>/dev/null | grep -q 'meta mark 0x00000100 accept'; then
@@ -468,11 +491,12 @@ apply_bypass_all() {
     fi
 
     # 2. ip rule: pref 480 local LAN -> main; pref 490 allowed IPs -> table 2022 (Mihomo);
-    #    pref 500 all other LAN IPs -> main (direct 5G, bypassing Mihomo)
+    #    pref 500 all other LAN IPv4 + marked IPv6 -> main (direct 5G, bypassing Mihomo)
     if command -v ip >/dev/null 2>&1; then
         while ip -4 rule del pref 480 2>/dev/null; do :; done
         while ip -4 rule del pref 490 2>/dev/null; do :; done
         while ip -4 rule del pref 500 2>/dev/null; do :; done
+        while ip -6 rule del pref 500 2>/dev/null; do :; done
 
         ip -4 rule add from all to "$LAN_SUBNET" lookup main pref 480 2>/dev/null || true
         if [ -s "$CLASH_ALLOW_CONF" ]; then
@@ -482,6 +506,7 @@ apply_bypass_all() {
             done < "$CLASH_ALLOW_CONF"
         fi
         ip -4 rule add from "$LAN_SUBNET" lookup main pref 500 2>/dev/null || true
+        ip -6 rule add fwmark 0x100 lookup main pref 500 2>/dev/null || true
         [ "$applied" = 1 ] || { BYPASS_BACKEND=iprule; applied=1; }
     fi
 
@@ -512,6 +537,17 @@ m_client_bypass_set() {
     fi
     chmod 600 "$tmp" 2>/dev/null
     mv -f "$tmp" "$CLASH_ALLOW_CONF"
+
+    # Keep portal.conf bypass (col 4) in sync with Clash switch
+    if [ -r "$PORTAL_CONF" ]; then
+        local ptmp="$CONF_DIR/portal.conf.byp.$$"
+        (umask 077; awk -F'\t' -v OFS='\t' -v ip="$ip" -v byp="$byp" '
+            NF >= 6 && $1 !~ /^#/ && $2 == ip { $4 = byp }
+            { print }
+        ' "$PORTAL_CONF" > "$ptmp")
+        chmod 600 "$ptmp" 2>/dev/null
+        mv -f "$ptmp" "$PORTAL_CONF"
+    fi
 
     if apply_bypass_all; then
         printf '{"ok":1,"ip":%s,"bypass":%d,"clash_enabled":%d,"policy":"allowlist","backend":%s}\n' \
@@ -982,6 +1018,22 @@ EOF_ST
 
 m_speedtest_status() {
     ensure_dirs
+    local live="$RUN_DIR/speedtest-live.json"
+    local pidf="$RUN_DIR/speedtest.pid"
+    if [ -r "$live" ]; then
+        if [ -r "$pidf" ]; then
+            local pid
+            pid=$(cat "$pidf" 2>/dev/null || true)
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                cat "$live"
+                return
+            fi
+        fi
+        if grep -q '"running":0' "$live" 2>/dev/null; then
+            cat "$live"
+            return
+        fi
+    fi
     local hist last
     hist=$(speedtest_history_json)
     if [ -s "$SPEEDTEST_JSONL" ]; then
@@ -989,20 +1041,17 @@ m_speedtest_status() {
     else
         last=null
     fi
-    printf '{"ok":1,"running":0,"last":%s,"history":%s}\n' "$last" "$hist"
+    printf '{"ok":1,"running":0,"phase":"idle","live_mbps":0,"samples":[],"last":%s,"history":%s}\n' "$last" "$hist"
 }
 
 m_speedtest_run() {
     ensure_dirs
-    local mode url dl_url ul_url server now res_d=null res_p=null entry hist
+    local mode url worker hist
     inp '@.mode'; mode=${V:-direct}
     inp '@.url'; url=$V
     case $mode in direct|proxy|both) ;; *) refuse 'mode must be direct, proxy, or both'; return ;; esac
     command -v curl >/dev/null 2>&1 || { refuse 'curl is not installed'; return; }
 
-    dl_url='https://speed.cloudflare.com/__down?bytes=5000000'
-    ul_url='https://speed.cloudflare.com/__up'
-    server='speed.cloudflare.com'
     if [ -n "$url" ]; then
         [ "${#url}" -le 256 ] && allowed "$url" 'https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~:/?&=+%-]*)?' || {
             refuse 'Invalid speedtest URL'; return
@@ -1011,28 +1060,40 @@ m_speedtest_run() {
             https://localhost*|https://127.*|https://0.0.0.0*|https://169.254.*|https://\[::1\]*)
                 refuse 'Speedtest URL cannot target loopback or link-local addresses'; return ;;
         esac
-        dl_url=$url
-        server=$(printf '%s' "$url" | sed -E 's#^https://([^/:]+).*#\1#')
     fi
 
-    now=$(date +%s)
-    if [ "$mode" = direct ] || [ "$mode" = both ]; then
-        res_d=$(speedtest_probe '' "$dl_url" "$ul_url" "$server")
+    worker="${0%/*}/../melon-air-speedtest"
+    if [ -x "$worker" ]; then
+        if [ -r "$RUN_DIR/speedtest.pid" ]; then
+            local oldpid
+            oldpid=$(cat "$RUN_DIR/speedtest.pid" 2>/dev/null || true)
+            [ -n "$oldpid" ] && kill "$oldpid" 2>/dev/null || true
+        fi
+        setsid "$worker" "$mode" "$url" </dev/null >/dev/null 2>&1 &
+        log_event system "SpeedTest ($mode) started"
+        hist=$(speedtest_history_json)
+        printf '{"ok":1,"running":1,"mode":%s,"phase":"ping","live_mbps":0,"samples":[],"history":%s}\n' \
+            "$(json_str "$mode")" "$hist"
+        return
     fi
+
+    local dl_url ul_url server now res_d=null res_p=null entry
+    dl_url=${url:-'https://speed.cloudflare.com/__down?bytes=5000000'}
+    ul_url='https://speed.cloudflare.com/__up'
+    server=$(printf '%s' "$dl_url" | sed -E 's#^https://([^/:]+).*#\1#')
+    now=$(date +%s)
+    [ "$mode" = direct ] || [ "$mode" = both ] && res_d=$(speedtest_probe '' "$dl_url" "$ul_url" "$server")
     if [ "$mode" = proxy ] || [ "$mode" = both ]; then
         discover_mihomo_proxy
         res_p=$(speedtest_probe "$MIHOMO_PROXY" "$dl_url" "$ul_url" "$server")
     fi
-
     entry=$(printf '{"ts":%s,"mode":%s,"direct":%s,"proxy":%s}' "$now" "$(json_str "$mode")" "$res_d" "$res_p")
-    # Prepend newest run and cap to last 5 runs
     local tmp="$RUN_DIR/st.jsonl.$$"
-    { printf '%s\n' "$entry"; [ -r "$SPEEDTEST_JSONL" ] && head -n 4 "$SPEEDTEST_JSONL"; } > "$tmp"
+    { printf '%s\n' "$entry"; [ -r "$SPEEDTEST_JSONL" ] && head -n 9 "$SPEEDTEST_JSONL"; } > "$tmp"
     mv -f "$tmp" "$SPEEDTEST_JSONL"
     hist=$(speedtest_history_json)
     printf '%s\n' "$hist" > "$SPEEDTEST_FILE" 2>/dev/null || true
     log_event system "SpeedTest ($mode) completed"
-
     printf '{"ok":1,"ts":%s,"mode":%s,"direct":%s,"proxy":%s,"history":%s}\n' \
         "$now" "$(json_str "$mode")" "$res_d" "$res_p" "$hist"
 }

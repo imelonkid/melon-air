@@ -1,5 +1,5 @@
 import { readHotspot } from '../wireless.js';
-import { paintSwitch, navigate, openQrModal, refreshTopbar, state, toast, ubus } from '../app.js';
+import { paintSwitch, navigate, openQrModal, openSpeedTestModal, refreshTopbar, state, toast, ubus } from '../app.js';
 
 export async function showWifiQr() {
   try {
@@ -39,7 +39,8 @@ const icons = {
   band: 'M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M12 12v9m0-11a1.3 1.3 0 1 0 .01 0',
   qr: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v3m-3 4h3m-7 0h.1',
   mode: 'M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M8 22l4-11 4 11M10 18h4',
-  signal: 'M4 19v-3m5 3v-7m5 7V8m5 11V4'
+  signal: 'M4 19v-3m5 3v-7m5 7V8m5 11V4',
+  speedtest: 'M13 2 4 14h7l-1 8 9-12h-7z'
 };
 
 function row(key, label, suffix = '', tag = 'div') {
@@ -69,6 +70,7 @@ export default {
       <section><h2>蜂窝网络</h2><div class="ios-group">
         ${row('mode', '网络制式')}
         ${row('signal', '信号强度', '<span class="signal-bars"><i></i><i></i><i></i><i></i></span>')}
+        ${row('speedtest', '内置一键测速', arrow, 'button')}
       </div></section>`;
     const wifi = root.querySelector('#net-wifi');
     wifi.dataset.op = 'wifi';
@@ -77,6 +79,7 @@ export default {
     root.querySelector('#net-approval').onclick = () => navigate('wifi', 'approval');
     root.querySelector('#net-clients').onclick = () => navigate('wifi', 'clients');
     root.querySelector('#net-qr').onclick = showWifiQr;
+    root.querySelector('#net-speedtest').onclick = () => openSpeedTestModal();
     function renderCounts() {
       const { portal, devices } = state.cache;
       root.querySelector('#net-approval .net-value').textContent = portal?.pending.length || '';
